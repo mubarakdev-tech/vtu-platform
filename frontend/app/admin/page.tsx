@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import { formatMoney as formatNaira } from "@/lib/format-money";
@@ -2193,6 +2193,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
             ["admin-data-plan-mapping", "Data Plan Mapping & Catalogue"],
             ["admin-announcements", "Announcements"],
             ["admin-audit-logs", "Audit Logs"],
+            ["admin-support", "Support & Complaints"],
             ["settings", "Settings"],
           ].map(([id, label]) => (
             <button
@@ -2201,6 +2202,10 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
               onClick={() => {
                 if (id === "admin-data-plan-mapping") {
                   window.location.href = "/admin/data-plan-mapping";
+                  return;
+                }
+                if (id === "admin-support") {
+                  window.location.href = "/admin/support";
                   return;
                 }
                 if (id === "admin-audit-logs") {
@@ -2291,6 +2296,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
             ["admin-data-plan-mapping", "Mapping & Catalogue"],
             ["admin-announcements", "Announcements"],
             ["admin-audit-logs", "Audit Logs"],
+            ["admin-support", "Support & Complaints"],
             ["settings", "Settings"],
           ].map(([id, label]) => (
             <button
@@ -2299,6 +2305,10 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
               onClick={() => {
                 if (id === "admin-data-plan-mapping") {
                   window.location.href = "/admin/data-plan-mapping";
+                  return;
+                }
+                if (id === "admin-support") {
+                  window.location.href = "/admin/support";
                   return;
                 }
                 if (id === "admin-audit-logs") {

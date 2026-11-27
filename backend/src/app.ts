@@ -23,6 +23,8 @@ import financialLedgerRoutes from "./routes/financial-ledger.routes";
 import dataPricingRoutes from "./routes/data-pricing.routes";
 import announcementRoutes from "./routes/announcement.routes";
 import adminAuditRoutes from "./routes/admin-audit.routes";
+import supportRoutes from "./routes/support.routes";
+import adminSupportRoutes from "./routes/admin-support.routes";
 
 import { errorHandler } from "./middleware/error.middleware";
 import logger from "./utils/logger";
@@ -251,6 +253,8 @@ app.use("/api/data-pricing", dataPricingRoutes);
 // =====================================================
 
 app.use("/api/announcements", announcementRoutes);
+app.use("/api/support", supportRoutes);
+app.use("/api/admin/support", adminSupportRoutes);
 
 // =====================================================
 // 404 HANDLER
