@@ -1,20 +1,17 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-
 import {
   register,
   login,
   adminLogin,
   logout,
+  adminLogout,
   forgotPassword,
   resetPassword,
   getMe,
   changePassword,
 } from "../controllers/auth.controller";
-
-import {
-  protect,
-} from "../middleware/auth.middleware";
+import { protect, protectAdmin, requireTrustedOrigin, rejectUntrustedOriginIfPresent } from "../middleware/auth.middleware";
 
 const router = Router();
 
@@ -24,82 +21,25 @@ const adminLoginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
-  message: { success: false, message: "Too many admin login attempts. Try again in 15 minutes." },
+  message: {
+    success: false,
+    message: "Too many admin login attempts. Try again in 15 minutes.",
+  },
 });
 
-// ==========================================
-// REGISTER
-// ==========================================
+router.post("/register", rejectUntrustedOriginIfPresent, register);
+router.post("/login", rejectUntrustedOriginIfPresent, login);
+router.post("/admin-login", requireTrustedOrigin, adminLoginLimiter, adminLogin);
 
-router.post(
-  "/register",
-  register
-);
+router.get("/me", protect, getMe);
+router.post("/change-password", protect, changePassword);
+router.post("/logout", protect, logout);
 
-// ==========================================
-// NORMAL USER LOGIN
-// ==========================================
+router.get("/admin-me", protectAdmin, getMe);
+router.post("/admin-change-password", protectAdmin, changePassword);
+router.post("/admin-logout", protectAdmin, adminLogout);
 
-router.post(
-  "/login",
-  login
-);
-
-// ==========================================
-// ADMIN LOGIN
-// ==========================================
-
-router.post(
-  "/admin-login",
-  adminLoginLimiter,
-  adminLogin
-);
-
-// ==========================================
-// CURRENT USER
-// ==========================================
-
-router.get(
-  "/me",
-  protect,
-  getMe
-);
-
-// ==========================================
-// CHANGE PASSWORD
-// ==========================================
-
-router.post(
-  "/change-password",
-  protect,
-  changePassword
-);
-
-// ==========================================
-// LOGOUT
-// ==========================================
-
-router.post(
-  "/logout",
-  logout
-);
-
-// ==========================================
-// FORGOT PASSWORD
-// ==========================================
-
-router.post(
-  "/forgot-password",
-  forgotPassword
-);
-
-// ==========================================
-// RESET PASSWORD
-// ==========================================
-
-router.post(
-  "/reset-password/:token",
-  resetPassword
-);
+router.post("/forgot-password", forgotPassword);
+router.post("/reset-password/:token", resetPassword);
 
 export default router;

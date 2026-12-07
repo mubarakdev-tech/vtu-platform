@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { protect } from "../middleware/auth.middleware";
+import { protectAdmin } from "../middleware/auth.middleware";
 import { adminOnly } from "../middleware/admin.middleware";
 import { auditAdminActivity } from "../middleware/adminAudit.middleware";
 
@@ -10,7 +10,7 @@ import {
 
 const router = Router();
 
-router.use(protect, adminOnly, auditAdminActivity);
+router.use(protectAdmin, adminOnly, auditAdminActivity);
 
 router.get("/", getAdminAirtimePricing);
 

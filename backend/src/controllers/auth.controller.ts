@@ -22,9 +22,21 @@ const createToken = (id: string, tokenVersion = 0) => {
     throw new Error("JWT_SECRET is not configured");
   }
 
-  return jwt.sign({ id, tokenVersion }, process.env.JWT_SECRET, {
+  return jwt.sign({ id, tokenVersion, tokenType: "customer" }, process.env.JWT_SECRET, {
     expiresIn: "7d",
   });
+};
+
+const createAdminToken = (id: string, adminTokenVersion = 0) => {
+  if (!process.env.JWT_SECRET) {
+    throw new Error("JWT_SECRET is not configured");
+  }
+
+  return jwt.sign(
+    { id, adminTokenVersion, tokenType: "admin" },
+    process.env.JWT_SECRET,
+    { expiresIn: "7d" }
+  );
 };
 
 // ==========================================
@@ -197,6 +209,13 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
+    if (user.role !== "user") {
+      return res.status(403).json({
+        success: false,
+        message: "Please use the administrator login.",
+      });
+    }
+
     const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
@@ -297,9 +316,9 @@ export const adminLogin = async (req: Request, res: Response) => {
       });
     }
 
-    const token = createToken(
+    const adminToken = createAdminToken(
       user._id.toString(),
-      user.tokenVersion ?? 0
+      user.adminTokenVersion ?? 0
     );
 
     // Audit logging must not prevent a valid administrator from logging in.
@@ -316,12 +335,11 @@ export const adminLogin = async (req: Request, res: Response) => {
       console.error("Admin login audit write failed:", auditError);
     }
 
-    res.cookie("token", token, cookieOptions);
+    res.cookie("adminToken", adminToken, cookieOptions);
 
     return res.status(200).json({
       success: true,
       message: "Admin login successful",
-      token,
       user: {
         id: user._id,
         name: user.name,
@@ -379,88 +397,107 @@ export const getMe = async (req: AuthRequest, res: Response) => {
 // ==========================================
 // LOGOUT
 // ==========================================
-export const logout = async (req: Request, res: Response) => {
-  let revocationFailed = false;
-
+export const logout = async (req: AuthRequest, res: Response) => {
   try {
-    const header = req.headers.authorization;
-    const token = header?.startsWith("Bearer ")
-      ? header.slice(7).trim()
-      : req.cookies?.token;
-
-    if (token && process.env.JWT_SECRET) {
-      try {
-        const decoded = jwt.verify(
-          token,
-          process.env.JWT_SECRET
-        ) as { id?: string };
-
-        if (decoded.id) {
-          const user = await User.findById(decoded.id);
-
-          if (user) {
-            user.tokenVersion = (user.tokenVersion ?? 0) + 1;
-            await user.save();
-
-            if (user.role === "admin" || user.role === "super_admin") {
-              try {
-                await writeAdminAuditLog({
-                  actor: user,
-                  action: "ADMIN_LOGOUT",
-                  resource: "/api/auth/logout",
-                  method: "POST",
-                  statusCode: 200,
-                  req,
-                });
-              } catch (auditError) {
-                console.error(
-                  "Admin logout audit write failed:",
-                  auditError
-                );
-              }
-            }
-          }
-        }
-      } catch (error: any) {
-        if (
-          error?.name !== "TokenExpiredError" &&
-          error?.name !== "JsonWebTokenError" &&
-          error?.name !== "NotBeforeError"
-        ) {
-          revocationFailed = true;
-          console.error("Logout session revocation failed:", error);
-        }
-      }
+    if (!req.user || req.user.role !== "user") {
+      return res.status(401).json({
+        success: false,
+        message: "Not authorized. Please login.",
+      });
     }
+
+    const user = await User.findById(req.user._id);
+
+    if (!user || user.role !== "user") {
+      return res.status(401).json({
+        success: false,
+        message: "Customer session is invalid.",
+      });
+    }
+
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+    await user.save();
+
+    res.clearCookie("token", {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: isProduction ? ("none" as const) : ("lax" as const),
+      path: "/",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Logged out successfully",
+    });
   } catch (error) {
-    revocationFailed = true;
-    console.error("Logout session revocation failed:", error);
-  }
-
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? ("none" as const) : ("lax" as const),
-    path: "/",
-  });
-
-  if (revocationFailed) {
+    console.error("Customer logout session revocation failed:", error);
     return res.status(500).json({
       success: false,
-      message:
-        "The browser session was cleared, but server-side session revocation could not be confirmed.",
+      message: "Unable to confirm customer session revocation.",
     });
   }
-
-  return res.status(200).json({
-    success: true,
-    message: "Logged out successfully",
-  });
 };
 
-// ==========================================
-// FORGOT PASSWORD
-// ==========================================
+export const adminLogout = async (req: AuthRequest, res: Response) => {
+  try {
+    if (
+      !req.user ||
+      (req.user.role !== "admin" && req.user.role !== "super_admin")
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authorized. Please login.",
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+
+    if (
+      !user ||
+      (user.role !== "admin" && user.role !== "super_admin")
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Administrator session is invalid.",
+      });
+    }
+
+    user.adminTokenVersion = (user.adminTokenVersion ?? 0) + 1;
+    await user.save();
+
+    try {
+      await writeAdminAuditLog({
+        actor: user,
+        action: "ADMIN_LOGOUT",
+        resource: "/api/auth/admin-logout",
+        method: "POST",
+        statusCode: 200,
+        req,
+      });
+    } catch (auditError) {
+      console.error("Admin logout audit write failed:", auditError);
+    }
+
+    res.clearCookie("adminToken", {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: isProduction ? ("none" as const) : ("lax" as const),
+      path: "/",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Administrator logged out successfully",
+    });
+  } catch (error) {
+    console.error("Admin logout session revocation failed:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to confirm administrator session revocation.",
+    });
+  }
+};
+
 export const forgotPassword = async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
@@ -608,6 +645,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 
     user.password = hashedPassword;
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+    user.adminTokenVersion = (user.adminTokenVersion ?? 0) + 1;
     user.resetPasswordToken = null;
     user.resetPasswordExpires = null;
 
@@ -715,17 +753,19 @@ export const changePassword = async (
 
     user.password = hashedPassword;
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+    user.adminTokenVersion = (user.adminTokenVersion ?? 0) + 1;
 
     await user.save();
 
     res.clearCookie("token", { ...cookieOptions });
+    res.clearCookie("adminToken", { ...cookieOptions });
 
     if (user.role === "admin" || user.role === "super_admin") {
       try {
         await writeAdminAuditLog({
           actor: user,
           action: "ADMIN_PASSWORD_CHANGED",
-          resource: "/api/auth/change-password",
+          resource: req.originalUrl.split("?")[0],
           method: "POST",
           statusCode: 200,
           req,

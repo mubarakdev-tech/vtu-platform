@@ -10,7 +10,7 @@ import {
   toggleAnnouncementStatus,
 } from "../controllers/announcement.controller";
 
-import { protect } from "../middleware/auth.middleware";
+import { protectAdmin } from "../middleware/auth.middleware";
 import { adminOnly } from "../middleware/admin.middleware";
 import { auditAdminActivity } from "../middleware/adminAudit.middleware";
 
@@ -47,7 +47,7 @@ router.get(
 
 router.get(
   "/admin/all",
-  protect,
+  protectAdmin,
   adminOnly,
   getAllAnnouncements
 );
@@ -62,7 +62,7 @@ router.get(
 
 router.post(
   "/",
-  protect,
+  protectAdmin,
   adminOnly,
   auditAdminActivity,
   createAnnouncement
@@ -78,7 +78,7 @@ router.post(
 
 router.get(
   "/:id",
-  protect,
+  protectAdmin,
   adminOnly,
   getAnnouncementById
 );
@@ -93,7 +93,7 @@ router.get(
 
 router.put(
   "/:id",
-  protect,
+  protectAdmin,
   adminOnly,
   auditAdminActivity,
   updateAnnouncement
@@ -109,7 +109,7 @@ router.put(
 
 router.delete(
   "/:id",
-  protect,
+  protectAdmin,
   adminOnly,
   auditAdminActivity,
   deleteAnnouncement
@@ -125,7 +125,7 @@ router.delete(
 
 router.patch(
   "/:id/status",
-  protect,
+  protectAdmin,
   adminOnly,
   auditAdminActivity,
   toggleAnnouncementStatus

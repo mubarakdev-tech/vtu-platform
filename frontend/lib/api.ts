@@ -10,16 +10,25 @@ const api = axios.create({
   },
 });
 
+// Administrator requests use the HTTP-only admin cookie.
+// Customer requests retain the existing Bearer-token fallback.
+const isAdminRequest = (requestUrl: string) =>
+  requestUrl.includes("/admin/") || requestUrl.includes("/auth/admin-");
+
 // ==========================================
 // REQUEST INTERCEPTOR
 // ==========================================
 api.interceptors.request.use(
   (config) => {
     if (typeof window !== "undefined") {
-      const token = localStorage.getItem("token");
+      const requestUrl = config.url || "";
 
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
+      if (!isAdminRequest(requestUrl)) {
+        const token = localStorage.getItem("token");
+
+        if (token) {
+          config.headers.Authorization = `Bearer ${token}`;
+        }
       }
     }
 
@@ -38,7 +47,10 @@ api.interceptors.response.use(
     const requestUrl = error.config?.url || "";
 
     // Normal when user is not logged in
-    if (status === 401 && requestUrl.includes("/auth/me")) {
+    if (
+      status === 401 &&
+      (requestUrl.includes("/auth/me") || isAdminRequest(requestUrl))
+    ) {
       return Promise.reject(error);
     }
 
@@ -51,6 +63,7 @@ api.interceptors.response.use(
 
     if (
       status === 401 &&
+      !isAdminRequest(requestUrl) &&
       !requestUrl.includes("/auth/login") &&
       !requestUrl.includes("/auth/register")
     ) {
