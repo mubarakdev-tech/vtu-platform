@@ -56,7 +56,7 @@ export default function DataPlanMappingPage() {
 
     try {
       // Follow the existing cookie-based admin authentication pattern.
-      const authResponse = await fetch(`${API_URL}/auth/me`, {
+      const authResponse = await fetch(`${API_URL}/auth/admin-me`, {
         method: "GET",
         credentials: "include",
         cache: "no-store",

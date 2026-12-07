@@ -1954,7 +1954,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
     try {
       setChangePasswordLoading(true);
 
-      const response = await fetch(`${API_URL}/auth/change-password`, {
+      const response = await fetch(`${API_URL}/auth/admin-change-password`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1981,7 +1981,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
   // Login/session check
   const checkLogin = async () => {
     try {
-      const response = await fetch(`${API_URL}/auth/me`, {
+      const response = await fetch(`${API_URL}/auth/admin-me`, {
         method: "GET",
         credentials: "include",
         cache: "no-store",
@@ -2065,7 +2065,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
 
   const handleLogout = async () => {
     try {
-      await fetch(`${API_URL}/auth/logout`, {
+      await fetch(`${API_URL}/auth/admin-logout`, {
         method: "POST",
         credentials: "include",
       });

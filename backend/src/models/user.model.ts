@@ -6,6 +6,7 @@ export interface IUser extends mongoose.Document {
   phone?: string | null;
   password: string;
   tokenVersion: number;
+  adminTokenVersion: number;
 
   role: "user" | "admin" | "super_admin";
 
@@ -67,6 +68,7 @@ const userSchema = new Schema<IUser>(
 
     // Incrementing this value revokes every previously issued JWT.
     tokenVersion: { type: Number, default: 0, select: true },
+    adminTokenVersion: { type: Number, default: 0, select: true },
 
     role: {
       type: String,

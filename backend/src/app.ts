@@ -28,6 +28,7 @@ import adminSupportRoutes from "./routes/admin-support.routes";
 
 import { errorHandler } from "./middleware/error.middleware";
 import logger from "./utils/logger";
+import { allowedOrigins } from "./config/allowedOrigins";
 
 const app = express();
 
@@ -53,12 +54,6 @@ app.use(
 // CORS
 // =====================================================
 
-const allowedOrigins = [
-  "http://localhost:3000",
-  "http://localhost:3001",
-  "https://abupay.com.ng",
-  process.env.FRONTEND_URL,
-].filter(Boolean) as string[];
 
 app.use(
   cors({

@@ -1,5 +1,5 @@
 ﻿import { Router } from "express";
-import { protect } from "../middleware/auth.middleware";
+import { protectAdmin } from "../middleware/auth.middleware";
 import { adminOnly } from "../middleware/admin.middleware";
 import { auditAdminActivity } from "../middleware/adminAudit.middleware";
 
@@ -17,7 +17,7 @@ import {
 } from "../controllers/provider-catalogue-sync.controller";
 
 const router = Router();
-router.use(protect, adminOnly, auditAdminActivity);
+router.use(protectAdmin, adminOnly, auditAdminActivity);
 
 router.get(
   "/plans",
@@ -52,8 +52,6 @@ router.post(
 // Read-only BigiSub catalogue sync preview
 router.post(
   "/providers/bigisub/sync-preview",
-  protect,
-  adminOnly,
   previewBigiSubCatalogueSyncController
 );
 

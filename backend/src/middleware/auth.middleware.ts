@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import User from "../models/user.model";
+import { isTrustedOrigin } from "../config/allowedOrigins";
 
 export interface AuthRequest extends Request {
   user?: any;
@@ -9,7 +10,58 @@ export interface AuthRequest extends Request {
 interface JwtPayload {
   id: string;
   tokenVersion?: number;
+  adminTokenVersion?: number;
+  tokenType?: "customer" | "admin";
 }
+
+const getJwtSecret = (res: Response): string | null => {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret) {
+    console.error("AUTH ERROR: JWT_SECRET is missing");
+
+    res.status(500).json({
+      success: false,
+      message: "Authentication configuration error",
+    });
+
+    return null;
+  }
+
+  return secret;
+};
+
+const checkAdminOrigin = (req: Request, res: Response): boolean => {
+  const unsafeMethods = ["POST", "PUT", "PATCH", "DELETE"];
+
+  if (!unsafeMethods.includes(req.method.toUpperCase())) {
+    return true;
+  }
+
+  if (isTrustedOrigin(req.headers.origin)) {
+    return true;
+  }
+
+  res.status(403).json({
+    success: false,
+    message: "Untrusted request origin.",
+  });
+
+  return false;
+};
+
+export const requireTrustedOrigin = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  if (!checkAdminOrigin(req, res)) return;
+
+  return next();
+};
+// CUSTOMER AUTHENTICATION
+// Accepts customer Bearer tokens or the customer cookie only.
+// Legacy tokens without tokenType are accepted only for role=user.
 
 export const protect = async (
   req: AuthRequest,
@@ -17,113 +69,59 @@ export const protect = async (
   next: NextFunction
 ) => {
   try {
-    // ==========================================
-    // GET AUTHENTICATION TOKEN
-    // ==========================================
-    //
-    // Priority:
-    // 1. Authorization header
-    // 2. HTTP-only cookie
-    //
-    // The Authorization header is now the primary
-    // authentication method for production.
-    //
-    // The cookie remains as a fallback so existing
-    // authentication is not unnecessarily broken.
-    // ==========================================
-
     let token: string | undefined;
 
     const authHeader = req.headers.authorization;
 
-    if (
-      authHeader &&
-      authHeader.startsWith("Bearer ")
-    ) {
-      token = authHeader
-        .substring(7)
-        .trim();
+    if (authHeader?.startsWith("Bearer ")) {
+      token = authHeader.substring(7).trim();
     }
-
-    // ==========================================
-    // COOKIE FALLBACK
-    // ==========================================
 
     if (!token) {
       token = req.cookies?.token;
     }
 
-    // ==========================================
-    // NO TOKEN
-    // ==========================================
-
     if (!token) {
       return res.status(401).json({
         success: false,
-        message:
-          "Not authorized. Please login.",
+        message: "Not authorized. Please login.",
       });
     }
 
-    // ==========================================
-    // CHECK JWT SECRET
-    // ==========================================
+    const secret = getJwtSecret(res);
+    if (!secret) return;
 
-    if (!process.env.JWT_SECRET) {
-      console.error(
-        "AUTH ERROR: JWT_SECRET is missing"
-      );
-
-      return res.status(500).json({
-        success: false,
-        message:
-          "Authentication configuration error",
-      });
-    }
-
-    // ==========================================
-    // VERIFY JWT
-    // ==========================================
-
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET
-    ) as JwtPayload;
+    const decoded = jwt.verify(token, secret) as JwtPayload;
 
     if (!decoded?.id) {
-      console.log(
-        "AUTH ERROR: Invalid token payload"
-      );
-
       return res.status(401).json({
         success: false,
-        message:
-          "Invalid authentication token.",
+        message: "Invalid authentication token.",
       });
     }
 
-    // ==========================================
-    // FIND USER
-    // ==========================================
-
-    const user = await User.findById(
-      decoded.id
-    ).select("-password");
+    const user = await User.findById(decoded.id).select("-password");
 
     if (!user) {
-      console.log(
-        "AUTH ERROR: User not found:",
-        decoded.id
-      );
-
       return res.status(401).json({
         success: false,
         message: "User not found.",
       });
     }
 
-    // Reject tokens issued before logout or a password change. Older tokens
-    // without tokenVersion are treated as version 0 for safe migration.
+    // Customer endpoints must never accept administrator sessions.
+    if (
+      decoded.tokenType === "admin" ||
+      (decoded.tokenType !== undefined &&
+        decoded.tokenType !== "customer") ||
+      user.role !== "user"
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid customer session. Please login again.",
+      });
+    }
+
     if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
       return res.status(401).json({
         success: false,
@@ -131,23 +129,85 @@ export const protect = async (
       });
     }
 
-    // ==========================================
-    // ATTACH USER TO REQUEST
-    // ==========================================
-
     req.user = user;
-
-    next();
+    return next();
   } catch (error: any) {
-    console.error(
-      "JWT ERROR:",
-      error?.message
-    );
+    console.error("CUSTOMER JWT ERROR:", error?.message);
 
     return res.status(401).json({
       success: false,
-      message:
-        "Session expired. Please login again.",
+      message: "Session expired. Please login again.",
+    });
+  }
+};
+
+// ADMIN AUTHENTICATION
+// Accepts only the HTTP-only adminToken cookie.
+// Never accepts Authorization Bearer or the customer token cookie.
+
+export const protectAdmin = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    if (!checkAdminOrigin(req, res)) return;
+
+    const token = req.cookies?.adminToken;
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Administrator session required. Please login.",
+      });
+    }
+
+    const secret = getJwtSecret(res);
+    if (!secret) return;
+
+    const decoded = jwt.verify(token, secret) as JwtPayload;
+
+    if (!decoded?.id || decoded.tokenType !== "admin") {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid administrator session.",
+      });
+    }
+
+    const user = await User.findById(decoded.id).select("-password");
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "Administrator account not found.",
+      });
+    }
+
+    if (user.role !== "admin" && user.role !== "super_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Administrator privileges required.",
+      });
+    }
+
+    if (
+      (decoded.adminTokenVersion ?? 0) !==
+      (user.adminTokenVersion ?? 0)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Administrator session is no longer valid. Please login again.",
+      });
+    }
+
+    req.user = user;
+    return next();
+  } catch (error: any) {
+    console.error("ADMIN JWT ERROR:", error?.message);
+
+    return res.status(401).json({
+      success: false,
+      message: "Administrator session expired. Please login again.",
     });
   }
 };
