@@ -60,7 +60,7 @@ export default function TransactionsTable() {
 
   return (
     <Card>
-      <CardContent className="p-6">
+      <CardContent className="p-4 sm:p-6">
         <h2 className="mb-4 text-xl font-semibold">
           Recent Transactions
         </h2>
@@ -70,6 +70,7 @@ export default function TransactionsTable() {
             Loading transactions...
           </p>
         ) : (
+          <div className="w-full overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -131,6 +132,7 @@ export default function TransactionsTable() {
               )}
             </TableBody>
           </Table>
+          </div>
         )}
       </CardContent>
     </Card>

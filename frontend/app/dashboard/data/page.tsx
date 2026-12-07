@@ -755,7 +755,7 @@ Fast • Secure • Reliable`;
 
         {/* PAGE HEADER */}
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">
             Buy Data
           </h1>
 
@@ -773,7 +773,7 @@ Fast • Secure • Reliable`;
               Select Network
             </p>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {networks.map((net) => (
                 <button
                   key={net.id}

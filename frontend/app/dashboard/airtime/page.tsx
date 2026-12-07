@@ -697,7 +697,7 @@ Powered by Abu Niematullah Ventures`;
     <DashboardLayout>
       <div className="mx-auto w-full max-w-5xl space-y-6">
         {/* PAGE HEADER */}
-        <div className="rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 p-6 text-white shadow-sm sm:p-8">
+        <div className="rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 p-4 text-white shadow-sm sm:p-6">
           <div className="flex items-center gap-4">
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/15">
               <Smartphone size={28} />

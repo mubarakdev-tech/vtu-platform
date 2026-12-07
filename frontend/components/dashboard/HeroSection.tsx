@@ -132,7 +132,7 @@ export default function HeroSection() {
           HERO
       ================================================= */}
 
-      <div className="relative overflow-hidden bg-gradient-to-r from-blue-700 via-blue-600 to-cyan-500 px-6 py-8 text-white sm:px-8 sm:py-10">
+      <div className="relative overflow-hidden bg-gradient-to-r from-blue-700 via-blue-600 to-cyan-500 px-4 py-6 text-white sm:px-8 sm:py-10">
 
         {/* =================================================
             BACKGROUND DECORATIONS
@@ -148,7 +148,7 @@ export default function HeroSection() {
             CONTENT
         ================================================= */}
 
-        <div className="relative grid items-center gap-10 lg:grid-cols-2">
+        <div className="relative grid items-center gap-8 lg:grid-cols-2 lg:gap-10">
 
           {/* =================================================
               LEFT SIDE
@@ -258,7 +258,7 @@ export default function HeroSection() {
               RIGHT SIDE - TRANSITION BANNER
           ================================================= */}
 
-          <div className="relative flex min-h-[280px] items-center justify-center lg:min-h-[320px]">
+          <div className="relative flex min-h-[240px] items-center justify-center sm:min-h-[280px] lg:min-h-[320px]">
 
             <AnimatePresence mode="wait">
 
@@ -428,7 +428,7 @@ export default function HeroSection() {
           ANNOUNCEMENT
       ================================================= */}
 
-      <div className="border-t bg-gradient-to-r from-emerald-50 to-cyan-50 p-5 sm:p-6">
+      <div className="border-t bg-gradient-to-r from-emerald-50 to-cyan-50 p-4 sm:p-6">
 
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
 

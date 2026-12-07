@@ -215,7 +215,7 @@ export default function HelpPage() {
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-5xl space-y-8">
+      <div className="mx-auto max-w-5xl space-y-6 sm:space-y-8">
         <div>
           <Link
             href="/dashboard"
@@ -225,7 +225,7 @@ export default function HelpPage() {
             Back to Dashboard
           </Link>
 
-          <h1 className="text-3xl font-bold text-gray-900">
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">
             Help & Support
           </h1>
           <p className="mt-2 text-gray-500">
@@ -442,7 +442,7 @@ export default function HelpPage() {
                 {(selectedTicket.messages || []).map((item, index) => (
                   <div
                     key={item._id || `${item.createdAt}-${index}`}
-                    className={`max-w-[90%] rounded-xl p-4 ${
+                    className={`max-w-[95%] rounded-xl p-3 sm:max-w-[90%] sm:p-4 ${
                       item.sender === "CUSTOMER"
                         ? "ml-auto bg-emerald-100 text-gray-900"
                         : "mr-auto border border-gray-200 bg-white text-gray-900"
@@ -512,7 +512,7 @@ export default function HelpPage() {
             </div>
           </div>
 
-          <CardContent className="p-6">
+          <CardContent className="p-4 sm:p-6">
             <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-gray-50 p-5 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-4">
                 <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100">
@@ -641,7 +641,7 @@ export default function HelpPage() {
           </CardHeader>
           <CardContent className="space-y-5">
             {faqItems.map((item) => (
-              <div key={item.question} className="rounded-xl border border-gray-200 p-5">
+              <div key={item.question} className="rounded-xl border border-gray-200 p-4 sm:p-5">
                 <h3 className="font-semibold text-gray-900">{item.question}</h3>
                 <p className="mt-2 text-sm leading-6 text-gray-500">{item.answer}</p>
               </div>

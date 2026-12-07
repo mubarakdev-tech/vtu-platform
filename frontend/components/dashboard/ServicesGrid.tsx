@@ -46,9 +46,9 @@ const services = [
 export default function ServicesGrid() {
   return (
     <Card>
-      <CardContent className="p-6">
+      <CardContent className="p-4 sm:p-6">
 
-        <div className="mb-6">
+        <div className="mb-4 sm:mb-6">
           <h2 className="text-xl font-semibold text-gray-900">
             Available Services
           </h2>
@@ -58,7 +58,7 @@ export default function ServicesGrid() {
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
 
           {services.map((service) => {
             const Icon = service.icon;
@@ -66,7 +66,7 @@ export default function ServicesGrid() {
             return (
               <div
                 key={service.name}
-                className={`rounded-xl border p-6 text-center select-none ${
+                className={`rounded-xl border p-4 text-center select-none sm:p-6 ${
                   service.active
                     ? "border-gray-200 bg-white"
                     : "border-gray-200 bg-gray-50"

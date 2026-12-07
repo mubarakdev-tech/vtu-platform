@@ -22,8 +22,10 @@ const services = [
 
 export default function Header({
   onMenuClick,
+  mobileMenuOpen = false,
 }: {
   onMenuClick?: () => void;
+  mobileMenuOpen?: boolean;
 }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -121,10 +123,13 @@ export default function Header({
         {/* Left */}
         <div className="relative flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <button
+            id="dashboard-mobile-menu-trigger"
             type="button"
             onClick={onMenuClick}
             className="rounded-lg p-2 hover:bg-gray-100 lg:hidden"
             aria-label="Open menu"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-navigation"
           >
             <Menu size={22} />
           </button>
@@ -132,7 +137,7 @@ export default function Header({
           {/* Search */}
           <form
             onSubmit={onSubmit}
-            className="relative w-full max-w-md md:max-w-lg lg:max-w-xl"
+            className="relative min-w-0 w-full max-w-md flex-1 md:max-w-lg lg:max-w-xl"
           >
             <Search
               className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 sm:left-4"
@@ -178,7 +183,7 @@ export default function Header({
         </div>
 
         {/* Right */}
-        <div className="flex items-center gap-1.5 sm:gap-3 md:gap-5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-3 md:gap-5">
           {/* Wallet */}
           <Link
             href="/dashboard/wallet"

@@ -41,8 +41,8 @@ const actions = [
 export default function QuickActions() {
   return (
     <Card>
-      <CardContent className="p-6">
-        <h2 className="mb-6 text-xl font-semibold text-gray-900">
+      <CardContent className="p-4 sm:p-6">
+        <h2 className="mb-4 text-xl font-semibold text-gray-900 sm:mb-6">
           Quick Actions
         </h2>
 
@@ -55,7 +55,7 @@ export default function QuickActions() {
               return (
                 <div
                   key={action.title}
-                  className="flex cursor-not-allowed flex-col items-center justify-center rounded-xl border bg-gray-50 p-6 text-center text-gray-400"
+                  className="flex cursor-not-allowed flex-col items-center justify-center rounded-xl border bg-gray-50 p-4 text-center sm:p-6 text-gray-400"
                 >
                   <Icon className="mb-3" size={32} />
                   <p className="font-medium">{action.title}</p>
@@ -71,7 +71,7 @@ export default function QuickActions() {
               <Link
                 key={action.title}
                 href={action.href!}
-                className={`flex flex-col items-center justify-center rounded-xl border bg-white p-6 text-center transition ${action.color} hover:shadow-md`}
+                className={`flex flex-col items-center justify-center rounded-xl border bg-white p-4 text-center sm:p-6 transition ${action.color} hover:shadow-md`}
               >
                 <Icon className="mb-3" size={32} />
                 <p className="font-medium">{action.title}</p>

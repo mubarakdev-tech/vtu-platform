@@ -235,7 +235,7 @@ Powered by Abu Niematullah Ventures`;
       <div className="space-y-6">
         {/* Header */}
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Transactions</h1>
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">Transactions</h1>
           <p className="mt-1 text-gray-500">
             History of your airtime, data and wallet activities
           </p>
@@ -298,10 +298,10 @@ Powered by Abu Niematullah Ventures`;
                 <button
                   key={tx._id}
                   onClick={() => setSelected(tx)}
-                  className="flex w-full items-center gap-4 px-4 py-4 text-left transition hover:bg-gray-50 md:px-6"
+                  className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-gray-50 sm:gap-4 sm:px-4 sm:py-4 md:px-6"
                 >
                   <div
-                    className={`rounded-xl p-3 ${
+                    className={`rounded-xl p-2 sm:p-3 ${
                       tx.type === "CREDIT"
                         ? "bg-emerald-100 text-emerald-700"
                         : "bg-blue-100 text-blue-700"
@@ -347,8 +347,8 @@ Powered by Abu Niematullah Ventures`;
 
       {/* Receipt Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4">
+          <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b px-5 py-4">
               <h3 className="text-lg font-semibold text-gray-900">
                 Transaction Receipt

@@ -461,14 +461,14 @@ Powered by Abu Niematullah Ventures
     <DashboardLayout>
       <div className="space-y-8">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">My Wallet</h1>
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">My Wallet</h1>
           <p className="mt-1 text-gray-500">
             Fund your wallet securely with Paystack
           </p>
         </div>
 
         {/* BALANCE CARD */}
-        <div className="overflow-hidden rounded-3xl bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-600 p-8 text-white shadow-xl">
+        <div className="overflow-hidden rounded-3xl bg-gradient-to-r from-emerald-700 via-emerald-600 to-teal-600 p-5 text-white shadow-xl sm:p-8">
           <div className="flex items-start justify-between">
             <div>
               <div className="flex items-center gap-2 text-emerald-100">
@@ -477,7 +477,7 @@ Powered by Abu Niematullah Ventures
               </div>
 
               <div className="mt-4 flex items-center gap-3">
-                <h2 className="text-5xl font-bold tracking-tight">
+                <h2 className="text-3xl font-bold tracking-tight sm:text-5xl">
                   {loading ? (
                     "••••••"
                   ) : showBalance ? (
@@ -510,7 +510,7 @@ Powered by Abu Niematullah Ventures
         </div>
 
         {/* FUND WALLET */}
-        <div className="rounded-2xl border bg-white p-6 shadow-sm md:p-8">
+        <div className="rounded-2xl border bg-white p-4 shadow-sm sm:p-6 md:p-8">
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-xl bg-emerald-100 p-2.5">
               <Plus className="text-emerald-600" size={20} />
@@ -523,7 +523,7 @@ Powered by Abu Niematullah Ventures
             </div>
           </div>
 
-          <div className="mb-6 grid grid-cols-3 gap-3 sm:grid-cols-6">
+          <div className="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
             {quickAmounts.map((value) => (
               <button
                 key={value}
@@ -637,8 +637,8 @@ Powered by Abu Niematullah Ventures
 
         {/* ====================== SMALLER RECEIPT MODAL ====================== */}
         {receipt && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="w-full max-w-sm rounded-2xl bg-white shadow-2xl">
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-4">
+            <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-sm overflow-y-auto rounded-2xl bg-white shadow-2xl">
               
               {/* Header */}
               <div className="border-b px-5 py-4 text-center">

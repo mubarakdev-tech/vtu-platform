@@ -193,10 +193,10 @@ export default function ProfilePage() {
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-4xl space-y-8">
+      <div className="mx-auto max-w-4xl space-y-6 sm:space-y-8">
         {/* Page Header */}
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">My Profile</h1>
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">My Profile</h1>
           <p className="mt-1 text-gray-500">
             Manage your personal information and account security
           </p>
@@ -206,7 +206,7 @@ export default function ProfilePage() {
         <Card className="overflow-hidden border-0 shadow-md">
           {/* Gradient Header */}
           <div className="relative h-32 bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500">
-            <div className="absolute -bottom-12 left-6 md:left-8">
+            <div className="absolute -bottom-12 left-4 sm:left-6 md:left-8">
               <div className="relative">
                 <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-emerald-100 shadow-lg">
                   {preview ? (

@@ -34,17 +34,17 @@ export default function SettingsPage() {
 
   return (
     <DashboardLayout>
-      <div className="space-y-8">
+      <div className="space-y-6 sm:space-y-8">
         {/* Header */}
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Settings</h1>
+          <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">Settings</h1>
           <p className="mt-1 text-gray-500">
             Manage your account preferences and security
           </p>
         </div>
 
         {/* Notification Settings */}
-        <div className="rounded-2xl border bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-xl bg-blue-100 p-2.5">
               <Bell className="text-blue-600" size={20} />
@@ -72,7 +72,7 @@ export default function SettingsPage() {
             ].map((item) => (
               <div
                 key={item.key}
-                className="flex items-center justify-between"
+                className="flex items-start justify-between gap-4"
               >
                 <div>
                   <p className="font-medium text-gray-900">{item.label}</p>
@@ -103,7 +103,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Security Settings */}
-        <div className="rounded-2xl border bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-xl bg-emerald-100 p-2.5">
               <Shield className="text-emerald-600" size={20} />
@@ -112,7 +112,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="space-y-5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="font-medium text-gray-900">Two-Factor Authentication</p>
                 <p className="text-sm text-gray-500">
@@ -164,7 +164,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Appearance */}
-        <div className="rounded-2xl border bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-xl bg-purple-100 p-2.5">
               <Moon className="text-purple-600" size={20} />
@@ -172,7 +172,7 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">Appearance</h2>
           </div>
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-start justify-between gap-4">
             <div>
               <p className="font-medium text-gray-900">Dark Mode</p>
               <p className="text-sm text-gray-500">
