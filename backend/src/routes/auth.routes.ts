@@ -11,7 +11,7 @@ import {
   getMe,
   changePassword,
 } from "../controllers/auth.controller";
-import { protect, protectAdmin, requireTrustedOrigin } from "../middleware/auth.middleware";
+import { protect, protectAdmin, requireTrustedOrigin, rejectUntrustedOriginIfPresent } from "../middleware/auth.middleware";
 
 const router = Router();
 
@@ -27,8 +27,8 @@ const adminLoginLimiter = rateLimit({
   },
 });
 
-router.post("/register", register);
-router.post("/login", login);
+router.post("/register", rejectUntrustedOriginIfPresent, register);
+router.post("/login", rejectUntrustedOriginIfPresent, login);
 router.post("/admin-login", requireTrustedOrigin, adminLoginLimiter, adminLogin);
 
 router.get("/me", protect, getMe);

@@ -50,6 +50,47 @@ const checkAdminOrigin = (req: Request, res: Response): boolean => {
   return false;
 };
 
+const hasTrustedCustomerOrigin = (req: Request): boolean => {
+  const origin = req.headers.origin;
+
+  if (origin !== undefined) {
+    return isTrustedOrigin(origin);
+  }
+
+  const referer = req.headers.referer;
+
+  if (!referer) return false;
+
+  try {
+    return isTrustedOrigin(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+};
+// Reject explicitly supplied but untrusted browser origins.
+// Requests without Origin and Referer remain compatible.
+export const rejectUntrustedOriginIfPresent = (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+
+  if (origin === undefined && referer === undefined) {
+    return next();
+  }
+
+  if (!hasTrustedCustomerOrigin(req)) {
+    return res.status(403).json({
+      success: false,
+      message: "Untrusted request origin.",
+    });
+  }
+
+  return next();
+};
+
 export const requireTrustedOrigin = (
   req: Request,
   res: Response,
@@ -79,6 +120,19 @@ export const protect = async (
 
     if (!token) {
       token = req.cookies?.token;
+
+      const unsafeMethods = ["POST", "PUT", "PATCH", "DELETE"];
+
+      if (
+        token &&
+        unsafeMethods.includes(req.method.toUpperCase()) &&
+        !hasTrustedCustomerOrigin(req)
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: "Request origin could not be verified.",
+        });
+      }
     }
 
     if (!token) {
