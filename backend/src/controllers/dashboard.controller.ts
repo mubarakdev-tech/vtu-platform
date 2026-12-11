@@ -1,7 +1,6 @@
-﻿import { Response } from "express";
+import { Response } from "express";
 import Wallet from "../models/wallet.model";
 import Transaction from "../models/transaction.model";
-import FinancialLedger from "../models/financialLedger.model";
 import { AuthRequest } from "../middleware/auth.middleware";
 
 // ==========================
@@ -79,127 +78,6 @@ export const getDashboard = async (
       });
 
     // ==========================================
-    // FINANCIAL LEDGER
-    // ==========================================
-    //
-    // This is AbuPay's business accounting data.
-    //
-    // IMPORTANT:
-    //
-    // These figures are NOT wallet balance.
-    //
-    // They represent:
-    //
-    // Airtime/Data sales
-    // Provider costs
-    // Gross profit
-    //
-    // ==========================================
-
-    const ledgerEntries =
-      await FinancialLedger.find({
-        user: userId,
-        "metadata.isTest": { $ne: true },
-      }).lean();
-
-    // ==========================================
-    // AIRTIME SALES
-    // ==========================================
-
-    const airtimeSales =
-      ledgerEntries
-        .filter(
-          (entry) =>
-            entry.category ===
-              "AIRTIME_SALE" &&
-            entry.type ===
-              "REVENUE"
-        )
-        .reduce(
-          (
-            total,
-            entry
-          ) =>
-            total +
-            (entry.customerAmount ||
-              entry.amount ||
-              0),
-          0
-        );
-
-    // ==========================================
-    // DATA SALES
-    // ==========================================
-
-    const dataSales =
-      ledgerEntries
-        .filter(
-          (entry) =>
-            entry.category ===
-              "DATA_SALE" &&
-            entry.type ===
-              "REVENUE"
-        )
-        .reduce(
-          (
-            total,
-            entry
-          ) =>
-            total +
-            (entry.customerAmount ||
-              entry.amount ||
-              0),
-          0
-        );
-
-    // ==========================================
-    // TOTAL CUSTOMER SALES
-    // ==========================================
-
-    const totalSales =
-      airtimeSales +
-      dataSales;
-
-    // ==========================================
-    // PROVIDER COST
-    // ==========================================
-    //
-    // Currently this may be 0 because we have
-    // not configured the real VTpass margin yet.
-    //
-    // Once providerCost exists in the ledger,
-    // it will automatically be included.
-    // ==========================================
-
-    const providerCost =
-      ledgerEntries.reduce(
-        (
-          total,
-          entry
-        ) =>
-          total +
-          (entry.providerCost ||
-            0),
-        0
-      );
-
-    // ==========================================
-    // GROSS PROFIT
-    // ==========================================
-
-    const grossProfit =
-      ledgerEntries.reduce(
-        (
-          total,
-          entry
-        ) =>
-          total +
-          (entry.grossProfit ||
-            0),
-        0
-      );
-
-    // ==========================================
     // RETURN DASHBOARD
     // ==========================================
 
@@ -217,31 +95,6 @@ export const getDashboard = async (
         failedTransactions,
 
         referralEarnings: 0,
-      },
-
-      // ========================================
-      // BUSINESS FINANCIALS
-      // ========================================
-
-      financials: {
-        airtimeSales,
-
-        dataSales,
-
-        totalSales,
-
-        providerCost,
-
-        grossProfit,
-
-        profitAvailable:
-          ledgerEntries.some(
-            (entry) =>
-              entry.grossProfit !==
-                undefined &&
-              entry.grossProfit !==
-                null
-          ),
       },
 
       // ========================================

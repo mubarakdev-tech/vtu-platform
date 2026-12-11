@@ -1,11 +1,14 @@
 ﻿
 import mongoose from "mongoose";
+import { validateDataRefundRecords } from "./data-refund-verification";
 import { randomUUID } from "crypto";
 import AppError from "../utils/AppError";
 import { getProvider } from "../providers";
 import DataPlan from "../models/dataPlan.model";
 import Wallet from "../models/wallet.model";
 import Transaction from "../models/transaction.model";
+import User from "../models/user.model";
+import FinancialLedger from "../models/financialLedger.model";
 import { createTransaction } from "./transaction.service";
 import { createFinancialLedgerEntry } from "./financial-ledger.service";
 
@@ -92,6 +95,32 @@ const findExistingDataRequest = async (
 };
 
 /**
+ * Loads both refund records and delegates validation to the pure validator.
+ * Read-only: this helper never credits the wallet.
+ */
+const verifyDataRefundRecords = async (
+  originalTransaction: any,
+  userId: string,
+  session?: mongoose.ClientSession
+) => {
+  const refundReference = `DATA-REFUND-${originalTransaction._id}`;
+
+  const refundTransaction = await Transaction.findOne({
+    idempotencyKey: refundReference,
+  }).session(session || null);
+
+  const refundLedger = await FinancialLedger.findOne({
+    reference: refundReference,
+  }).session(session || null);
+
+  return validateDataRefundRecords(
+    originalTransaction,
+    userId,
+    refundTransaction,
+    refundLedger
+  );
+};
+/**
  * Reuses the result of a previously initiated purchase.
  * It deliberately does not contact the provider or debit the wallet.
  */
@@ -111,9 +140,25 @@ const returnExistingDataRequest = async (
   const balanceBefore = Number(existingTransaction.balanceBefore || 0);
   const amountPaid = Number(existingTransaction.amount || 0);
 
+  const refundCheck =
+    status === "FAILED"
+      ? await verifyDataRefundRecords(existingTransaction, userId)
+      : null;
+
+  if (status === "FAILED" && !refundCheck?.valid) {
+    throw new AppError(
+      "This data purchase has failed, but its refund records require reconciliation. Please contact support.",
+      409
+    );
+  }
+
   const balanceAfter =
-    status === "FAILED" && metadata.refundProcessed === true
-      ? Number(metadata.refundBalanceAfter ?? walletBalance)
+    status === "FAILED" && refundCheck?.valid
+      ? Number(
+          refundCheck.refundTransaction!.balanceAfter ??
+            metadata.refundBalanceAfter ??
+            walletBalance
+        )
       : Number(existingTransaction.balanceAfter ?? walletBalance);
 
   const message =
@@ -122,7 +167,7 @@ const returnExistingDataRequest = async (
     (status === "SUCCESS"
       ? "This data purchase has already been completed."
       : status === "FAILED"
-        ? "This data purchase has already failed. The refund process has been completed."
+        ? "This data purchase has failed and its refund has been verified."
         : "This data purchase is already being processed or is awaiting provider verification. Please do not repeat the purchase.");
 
   return {
@@ -194,6 +239,14 @@ export const buyData = async ({
   if (existingRequest) {
     return returnExistingDataRequest(existingRequest, userId);
   }
+
+  const account = await User.findById(userId).select("isTest");
+
+  if (!account) {
+    throw new AppError("User account not found", 404);
+  }
+
+  const isTestTransaction = account.isTest === true;
 
   const savedDataPlan = await DataPlan.findOne({
     _id: plan,
@@ -355,6 +408,7 @@ export const buyData = async ({
           requestId: normalizedRequestId,
           purchaseStatus: "PENDING",
           refundProcessed: false,
+          isTest: isTestTransaction,
         },
         session: debitSession,
       });
@@ -570,6 +624,7 @@ export const buyData = async ({
         currentTransaction.metadata = {
           ...existingMetadata,
           ...providerMetadata,
+          isTest: isTestTransaction,
           purchaseStatus: "SUCCESS",
           refundProcessed: false,
         };
@@ -602,6 +657,7 @@ export const buyData = async ({
             providerReference,
             providerTransactionId,
             providerCostKnown: true,
+            isTest: isTestTransaction,
             batchReference,
           },
           session: finalSession,
@@ -614,8 +670,35 @@ export const buyData = async ({
       }
 
       if (outcome === "FAILED") {
-        if (existingMetadata.refundProcessed === true) {
+        const refundCheck = await verifyDataRefundRecords(
+          currentTransaction,
+          userId,
+          finalSession
+        );
+
+        if (refundCheck.hasAny || existingMetadata.refundProcessed === true) {
+          if (!refundCheck.valid) {
+            throw new Error(
+              "Existing data refund records are incomplete or inconsistent. Automatic refund stopped for reconciliation."
+            );
+          }
+
+          const verifiedRefundBalance = Number(
+            refundCheck.refundTransaction!.balanceAfter ??
+              existingMetadata.refundBalanceAfter ??
+              balanceAfterDebit
+          );
+
           currentTransaction.status = "FAILED";
+          currentTransaction.metadata = {
+            ...existingMetadata,
+            ...providerMetadata,
+            isTest: isTestTransaction,
+            purchaseStatus: "FAILED",
+            refundProcessed: true,
+            refundAmount: customerAmount,
+            refundBalanceAfter: verifiedRefundBalance,
+          };
 
           await currentTransaction.save({
             session: finalSession,
@@ -623,6 +706,7 @@ export const buyData = async ({
 
           finalStatus = "FAILED";
           finalTransaction = currentTransaction;
+          finalWalletBalance = verifiedRefundBalance;
           return;
         }
 
@@ -649,6 +733,7 @@ export const buyData = async ({
         currentTransaction.metadata = {
           ...existingMetadata,
           ...providerMetadata,
+          isTest: isTestTransaction,
           purchaseStatus: "FAILED",
           refundProcessed: true,
           refundAmount: customerAmount,
@@ -681,6 +766,7 @@ export const buyData = async ({
             providerReference,
             providerTransactionId,
             refundProcessed: true,
+            isTest: isTestTransaction,
             batchReference,
           },
           session: finalSession,
@@ -702,6 +788,7 @@ export const buyData = async ({
             providerReference,
             providerTransactionId,
             refundProcessed: true,
+            isTest: isTestTransaction,
             batchReference,
           },
           session: finalSession,
@@ -716,6 +803,7 @@ export const buyData = async ({
       currentTransaction.metadata = {
         ...existingMetadata,
         ...providerMetadata,
+        isTest: isTestTransaction,
         purchaseStatus: "PENDING",
         refundProcessed: false,
       };
@@ -795,3 +883,4 @@ export const buyData = async ({
     providerResponse: providerResult?.data || providerResult,
   };
 };
+
