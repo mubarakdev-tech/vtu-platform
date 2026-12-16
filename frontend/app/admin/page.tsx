@@ -4181,7 +4181,11 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
             </p>
           )}
 
-          {/* BULK PROVIDER CATALOGUE MANAGER */}
+          <details className="mt-6 rounded-xl border border-blue-200 bg-blue-50/40">
+            <summary className="cursor-pointer px-5 py-4 font-bold text-slate-900">
+              Bulk Catalogue Manager - expand to manage provider catalogues
+            </summary>
+            <div className="border-t border-blue-200 p-5">
           <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50/40 p-5">
             <div>
               <h3 className="text-lg font-bold text-slate-900">
@@ -4454,6 +4458,8 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
             )}
           </div>
 
+            </div>
+          </details>
           {pricingPlans.length > 0 && (
             <div className="mt-6 space-y-4">
               {pricingPlans.map((plan) => {
@@ -4490,8 +4496,8 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                 const belowCost = profit !== null && profit <= 0;
 
                 return (
-                  <div key={plan.id} className="rounded-xl border border-slate-200 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
+                  <details key={plan.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                    <summary className="flex cursor-pointer list-none flex-wrap items-start justify-between gap-3">
                       <div>
                         <h3 className="font-semibold text-slate-900">{plan.name}</h3>
                         <p className="mt-1 text-sm text-slate-500">
@@ -4502,13 +4508,18 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                           Provider: {plan.provider?.displayName || "Not mapped"}
                           {" | "}Provider plan: {plan.providerPlan?.name || "Not mapped"}
                         </p>
+                        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                          <span>Buying cost: <strong>{costValid ? formatMoney(cost) : "Not set"}</strong></span>
+                          <span>Selling price: <strong>{sellingValid ? formatMoney(selling) : "Not set"}</strong></span>
+                          <span>Expected profit: <strong>{profit !== null ? formatMoney(profit) : "Unavailable"}</strong></span>
+                        </div>
                       </div>
                       <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         plan.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
                       }`}>
                         {plan.active ? "Enabled" : "Disabled"}
                       </span>
-                    </div>
+                    </summary>
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <label className="block text-sm">
@@ -4794,7 +4805,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                         {plan.active ? "Disable plan" : "Enable plan"}
                       </button>
                     </div>
-                  </div>
+                  </details>
                 );
               })}
             </div>
