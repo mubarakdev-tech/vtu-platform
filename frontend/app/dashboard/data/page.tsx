@@ -74,7 +74,7 @@ const getOrCreateRequestId = (
   fingerprint: string
 ): string => {
   try {
-    const stored = sessionStorage.getItem(storageKey);
+    const stored = localStorage.getItem(storageKey);
 
     const requests: Record<string, string> = stored
       ? JSON.parse(stored)
@@ -88,7 +88,7 @@ const getOrCreateRequestId = (
 
     requests[fingerprint] = requestId;
 
-    sessionStorage.setItem(
+    localStorage.setItem(
       storageKey,
       JSON.stringify(requests)
     );
@@ -105,7 +105,7 @@ const clearStoredRequestId = (
   fingerprint: string
 ) => {
   try {
-    const stored = sessionStorage.getItem(storageKey);
+    const stored = localStorage.getItem(storageKey);
 
     if (!stored) return;
 
@@ -113,7 +113,7 @@ const clearStoredRequestId = (
 
     delete requests[fingerprint];
 
-    sessionStorage.setItem(
+    localStorage.setItem(
       storageKey,
       JSON.stringify(requests)
     );

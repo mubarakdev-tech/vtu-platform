@@ -1,4 +1,4 @@
-﻿
+
 import { Request, Response, NextFunction } from "express";
 import AppError from "../utils/AppError";
 import * as dataService from "../services/data.service";
@@ -21,35 +21,84 @@ export const getDataPlans = async (
       );
     }
 
-    const activeDataProvider = await Provider.findOne({
+    const activeDataProviders = await Provider.find({
       active: true,
       supportsData: true,
       activeForData: true,
     })
       .select("_id")
+      .limit(2)
       .lean();
 
-    if (!activeDataProvider) {
+    if (activeDataProviders.length !== 1) {
       return res.status(200).json({
         success: true,
         data: [],
       });
     }
 
+    const activeProviderId = activeDataProviders[0]._id;
+
     const plans = await DataPlan.find({
-      provider: activeDataProvider._id,
       network: {
         $regex: "^" + network + "$",
         $options: "i",
       },
       active: true,
-      providerPlan: { $exists: true, $ne: null },
+      $or: [
+        {
+          provider: activeProviderId,
+          providerPlan: { $exists: true, $ne: null },
+        },
+        {
+          providerMappings: {
+            $elemMatch: {
+              provider: activeProviderId,
+              providerPlan: { $exists: true, $ne: null },
+            },
+          },
+        },
+      ],
     })
+      .populate({
+        path: "providerPlan",
+        match: {
+          active: true,
+          provider: activeProviderId,
+        },
+        select: "_id",
+      })
+      .populate({
+        path: "providerMappings.providerPlan",
+        match: {
+          active: true,
+          provider: activeProviderId,
+        },
+        select: "_id",
+      })
       .sort({ sortOrder: 1, name: 1 })
-      .select("_id name amount validity")
+      .select("_id name amount validity provider providerPlan providerMappings")
       .lean();
 
-    const data = plans.map((plan: any) => ({
+    const availablePlans = plans.filter((plan: any) => {
+      const legacyProviderId = String(
+        plan.provider?._id || plan.provider || ""
+      );
+
+      const hasLegacyMapping =
+        legacyProviderId === String(activeProviderId) &&
+        Boolean(plan.providerPlan);
+
+      const hasSelectedMapping = Array.isArray(plan.providerMappings) &&
+        plan.providerMappings.some((mapping: any) =>
+          String(mapping.provider?._id || mapping.provider || "") ===
+            String(activeProviderId) &&
+          Boolean(mapping.providerPlan)
+        );
+
+      return hasLegacyMapping || hasSelectedMapping;
+    });
+    const data = availablePlans.map((plan: any) => ({
       id: String(plan._id),
       name: plan.name,
       variation_code: String(plan._id),
@@ -95,7 +144,6 @@ export const buyData = async (
       phone,
       plan,
       amount,
-      provider,
       requestId,
     } = req.body;
 
@@ -136,11 +184,6 @@ export const buyData = async (
       );
     }
 
-    const selectedProvider = String(
-      provider || "vtpass"
-    )
-      .toLowerCase()
-      .trim();
 
     const result = await dataService.buyData({
       userId: String(userId),
@@ -150,7 +193,6 @@ export const buyData = async (
       phone: String(phone).trim(),
       plan: String(plan),
       amount: value,
-      provider: selectedProvider,
       requestId: requestId.toLowerCase(),
     });
 

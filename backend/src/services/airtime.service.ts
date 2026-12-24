@@ -5,7 +5,7 @@ import AppError from "../utils/AppError";
 import Provider from "../models/provider.model";
 import Transaction from "../models/transaction.model";
 import { getProvider } from "../providers";
-import type { ProviderResponse, VTUProvider } from "../providers/provider.interface";
+import type { ProviderResponse } from "../providers/provider.interface";
 import { debitWallet, creditWallet } from "./wallet.service";
 import { createTransaction } from "./transaction.service";
 import { createFinancialLedgerEntry } from "./financial-ledger.service";
@@ -54,6 +54,7 @@ const generateVtpassRequestId = (): string => {
 
   return `${timestamp}${randomPart}`;
 };
+
 const findExistingAirtimeRequest = async (
   idempotencyKey: string
 ): Promise<any | null> => {
@@ -107,7 +108,6 @@ const returnExistingAirtimeRequest = (existing: any) => {
     duplicateRequest: true,
   };
 };
-
 
 // =====================================================
 // RECONCILE AN EXISTING PENDING AIRTIME REQUEST
@@ -439,6 +439,7 @@ const reconcileExistingAirtimeRequest = async (
 
   return latestResponse();
 };
+
 export const purchaseAirtime = async ({
   userId,
   network,
@@ -472,7 +473,6 @@ export const purchaseAirtime = async ({
   console.log("AIRTIME PURCHASE STARTED");
   console.log("User ID  :", userId);
   console.log("Network  :", normalizedNetwork);
-  console.log("Phone    :", normalizedPhone);
   console.log("Amount   :", amount);
   console.log("Request  :", normalizedRequestId);
   console.log("======================================\n");
@@ -522,7 +522,14 @@ export const purchaseAirtime = async ({
     .trim()
     .toLowerCase();
 
-  const selectedProvider = getProvider(provider) as VTUProvider;
+  if (provider !== "vtpass") {
+    throw new AppError(
+      "Airtime purchases are restricted to the approved VTpass provider. Please contact support.",
+      503
+    );
+  }
+
+  const selectedProvider = getProvider(provider);
 
   const providerRequestId =
     provider === "vtpass" ? generateVtpassRequestId() : undefined;
@@ -642,9 +649,12 @@ export const purchaseAirtime = async ({
     };
   }
 
-  console.log("========== PROVIDER AIRTIME RESPONSE ==========");
-  console.log(JSON.stringify(providerResponse, null, 2));
-  console.log("===============================================");
+  // Log only classification fields; provider payloads may contain customer data.
+  console.log("========== PROVIDER AIRTIME RESULT ==========");
+  console.log("Provider:", provider);
+  console.log("Status:", providerResponse.status || "UNKNOWN");
+  console.log("Provider status:", providerResponse.providerStatus || "UNKNOWN");
+  console.log("=============================================");
 
   // =====================================================
   // 5. CLASSIFY PROVIDER RESPONSE
@@ -688,48 +698,49 @@ export const purchaseAirtime = async ({
     isPending ||
     (!isConfirmedSuccess && !isConfirmedFailure)
   ) {
-const updatedTransaction =
-  await Transaction.findOneAndUpdate(
-    {
-      _id: purchaseTransaction._id,
-      status: "PENDING",
-      "metadata.refundProcessed": { $ne: true },
-    },
-    {
-      $set: {
-        status: "PENDING",
-        metadata: {
-          network: normalizedNetwork,
-          phone: normalizedPhone,
-          provider,
-          providerRequestId,
-          requestId: normalizedRequestId,
-          providerResponse,
-          purchaseStatus: "PENDING",
-          refundProcessed: false,
-          requiresStatusVerification: true,
-          isTest,
-          batchReference,
+    const updatedTransaction =
+      await Transaction.findOneAndUpdate(
+        {
+          _id: purchaseTransaction._id,
+          status: "PENDING",
+          "metadata.refundProcessed": { $ne: true },
         },
-      },
-    },
-    { new: true }
-  );
+        {
+          $set: {
+            status: "PENDING",
+            metadata: {
+              network: normalizedNetwork,
+              phone: normalizedPhone,
+              provider,
+              providerRequestId,
+              requestId: normalizedRequestId,
+              providerResponse,
+              purchaseStatus: "PENDING",
+              refundProcessed: false,
+              requiresStatusVerification: true,
+              isTest,
+              batchReference,
+            },
+          },
+        },
+        { new: true }
+      );
 
-if (!updatedTransaction) {
-  const latestTransaction = await Transaction.findById(
-    purchaseTransaction._id
-  ).lean();
+    if (!updatedTransaction) {
+      const latestTransaction = await Transaction.findById(
+        purchaseTransaction._id
+      ).lean();
 
-  if (!latestTransaction) {
-    throw new AppError(
-      "The airtime transaction could not be retrieved.",
-      500
-    );
-  }
+      if (!latestTransaction) {
+        throw new AppError(
+          "The airtime transaction could not be retrieved.",
+          500
+        );
+      }
 
-  return returnExistingAirtimeRequest(latestTransaction);
-}
+      return returnExistingAirtimeRequest(latestTransaction);
+    }
+
     console.warn(
       "Airtime purchase is pending or uncertain. No refund issued."
     );
@@ -750,10 +761,6 @@ if (!updatedTransaction) {
   }
 
   // =====================================================
-  // 7. CONFIRMED SUCCESS
-  // =====================================================
-
-   // =====================================================
   // 7. CONFIRMED SUCCESS
   // =====================================================
 
@@ -796,7 +803,7 @@ if (!updatedTransaction) {
             }
           );
 
-        // Another request has already finalised this transaction.
+        // Another request has already finalised the transaction.
         // Do not create another revenue ledger entry.
         if (!successfulTransaction) {
           return;
@@ -877,14 +884,13 @@ if (!updatedTransaction) {
     }
   }
 
-
   // =====================================================
   // 8. CONFIRMED PROVIDER FAILURE
   //
   // Refund only after a confirmed failure.
   // =====================================================
 
-    if (isConfirmedFailure) {
+  if (isConfirmedFailure) {
     const refundSession = await mongoose.startSession();
     let refundCompleted = false;
 
@@ -1058,7 +1064,6 @@ if (!updatedTransaction) {
       400
     );
   }
-
 
   throw new AppError(
     "Airtime purchase could not be classified. Please check the transaction status.",

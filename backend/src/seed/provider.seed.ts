@@ -15,15 +15,17 @@ const providers = [
     active: true,
     sortOrder: 2,
     supportsData: true,
-    supportsAirtime: true,
+    supportsAirtime: false,
   },
   {
-    key: "maskawa",
-    displayName: "AbuPay Saver",
-    active: false,
+    key: "vtuagent",
+    displayName: "VTUAgent",
+    active: true,
     sortOrder: 3,
     supportsData: true,
-    supportsAirtime: true,
+    supportsAirtime: false,
+    activeForData: false,
+    activeForAirtime: false,
   },
 ];
 

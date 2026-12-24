@@ -154,7 +154,6 @@ export const buyData = async ({
   console.log("Network:", network);
   console.log("Network ID:", networkId);
   console.log("Plan ID:", planId);
-  console.log("Phone:", phone.trim());
   console.log("Expected provider cost:", Number(amount));
 
   try {
@@ -202,7 +201,6 @@ export const buyAirtime = async ({
   console.log("========== MASKAWA AIRTIME PURCHASE ==========");
   console.log("Network:", network);
   console.log("Network ID:", networkId);
-  console.log("Phone:", phone.trim());
   console.log("Amount:", Number(amount));
 
   try {

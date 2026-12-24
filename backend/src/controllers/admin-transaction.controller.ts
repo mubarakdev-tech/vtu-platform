@@ -8,6 +8,7 @@ import { createFinancialLedgerEntry } from "../services/financial-ledger.service
 import { AuthRequest } from "../middleware/auth.middleware";
 import Transaction from "../models/transaction.model";
 import User from "../models/user.model";
+import AdminAuditLog from "../models/adminAuditLog.model";
 
 const escapeRegex = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -353,6 +354,331 @@ export const adminRefundTransaction = async (
     return res.status(500).json({
       success: false,
       message: "Unable to process the refund. No partial refund should be assumed.",
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
+
+// One-time historical correction for the verified BigiSub data purchase.
+// Fixed reference and amount: this endpoint does not accept client-supplied values.
+export const adminHistoricalDataRefund = async (
+  req: AuthRequest,
+  res: Response
+) => {
+  const HISTORICAL_REFERENCE =
+    "DATA-2F8C9965780C413588EFDED91AFCDADF";
+  const EXPECTED_AMOUNT = 450;
+  const EXPECTED_PROVIDER = "bigisub";
+  const EXPECTED_PLAN_CODE = "206";
+
+  const admin = req.user;
+  const adminId = admin?._id;
+
+  if (
+    !adminId ||
+    !["admin", "super_admin"].includes(String(admin.role))
+  ) {
+    return res.status(401).json({
+      success: false,
+      message: "Administrator authentication required.",
+    });
+  }
+
+  const session = await mongoose.startSession();
+  let result: {
+    status: number;
+    body: Record<string, unknown>;
+  } | null = null;
+
+  try {
+    await session.withTransaction(async () => {
+      result = null;
+
+      const original = await Transaction.findOne({
+        reference: HISTORICAL_REFERENCE,
+      }).session(session);
+
+      if (!original) {
+        result = {
+          status: 404,
+          body: {
+            success: false,
+            message: "The specified historical transaction was not found.",
+          },
+        };
+        return;
+      }
+
+      const metadata =
+        (original.metadata || {}) as Record<string, any>;
+
+      if (
+        original.type !== "DEBIT" ||
+        original.category !== "DATA" ||
+        original.status !== "SUCCESS" ||
+        original.amount !== EXPECTED_AMOUNT ||
+        String(metadata.provider || "").toLowerCase() !== EXPECTED_PROVIDER ||
+        String(metadata.providerPlanCode || "") !== EXPECTED_PLAN_CODE
+      ) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "The historical transaction does not match the verified incident details. No changes were made.",
+          },
+        };
+        return;
+      }
+
+      // Require exactly one linked original DATA_SALE ledger entry.
+      const saleEntries = await FinancialLedger.find({
+        transaction: original._id,
+        category: "DATA_SALE",
+      }).session(session);
+
+      if (saleEntries.length !== 1) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "The original sale ledger linkage is missing or ambiguous. Manual review is required.",
+          },
+        };
+        return;
+      }
+
+      const sale = saleEntries[0];
+
+      if (
+        sale.type !== "REVENUE" ||
+        sale.amount !== EXPECTED_AMOUNT ||
+        sale.customerAmount !== EXPECTED_AMOUNT ||
+        sale.providerCost !== 422 ||
+        String(sale.provider || "").toLowerCase() !== EXPECTED_PROVIDER
+      ) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "The linked sale ledger does not match the verified incident details. No changes were made.",
+          },
+        };
+        return;
+      }
+
+      const customer = (await User.findById(original.user)
+        .select("_id isTest")
+        .session(session)
+        .lean()) as any;
+
+      if (!customer || customer.isTest === true) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "The customer account is missing or marked as a test account. Manual review is required.",
+          },
+        };
+        return;
+      }
+
+      const wallet = await Wallet.findOne({
+        user: original.user,
+      }).session(session);
+
+      if (!wallet || !Number.isFinite(wallet.balance)) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "The customer wallet is missing or has an invalid balance.",
+          },
+        };
+        return;
+      }
+
+      const originalId = String(original._id);
+      const refundKey = `ADMIN-REFUND-${originalId}`;
+      const dataRefundKey = `DATA-REFUND-${originalId}`;
+
+      // Fail closed if a refund exists under either known key or linkage.
+      const existingRefund = await Transaction.findOne({
+        type: "CREDIT",
+        category: "REFUND",
+        $or: [
+          { idempotencyKey: refundKey },
+          { idempotencyKey: dataRefundKey },
+          { "metadata.originalTransaction": original._id },
+          { "metadata.originalTransaction": original.reference },
+          { "metadata.originalTransaction": originalId },
+          { "metadata.originalTransactionId": originalId },
+          { "metadata.originalTransactionReference": original.reference },
+          { "metadata.originalReference": original.reference },
+        ],
+      }).session(session);
+
+      const existingRefundLedger = await FinancialLedger.findOne({
+        category: "REFUND",
+        $or: [
+          { reference: refundKey },
+          { reference: dataRefundKey },
+          { transaction: original._id },
+          { "metadata.originalTransaction": original._id },
+          { "metadata.originalTransaction": original.reference },
+          { "metadata.originalTransaction": originalId },
+          { "metadata.originalTransactionId": originalId },
+          { "metadata.originalTransactionReference": original.reference },
+          { "metadata.originalReference": original.reference },
+        ],
+      }).session(session);
+
+      const originalRefundMarkers = [
+        metadata.refundProcessed === true,
+        Boolean(metadata.refundTransaction),
+        Boolean(metadata.refundedAt),
+        metadata.refundAmount !== undefined &&
+          metadata.refundAmount !== null,
+        Boolean(metadata.refundMethod),
+        Boolean(metadata.refundedBy),
+      ];
+
+      if (
+        existingRefund ||
+        existingRefundLedger ||
+        originalRefundMarkers.some(Boolean)
+      ) {
+        result = {
+          status: 409,
+          body: {
+            success: false,
+            message: "An existing refund record or refund marker was found. No additional credit was made.",
+          },
+        };
+        return;
+      }
+
+      // Credit the customer selling price, not the provider cost.
+      const balanceBefore = wallet.balance;
+      wallet.balance = balanceBefore + EXPECTED_AMOUNT;
+      await wallet.save({ session });
+
+      const refund = await createTransaction({
+        userId: String(original.user),
+        type: "CREDIT",
+        category: "REFUND",
+        amount: EXPECTED_AMOUNT,
+        status: "SUCCESS",
+        description: "Admin-assisted historical data purchase refund",
+        idempotencyKey: refundKey,
+        balanceBefore,
+        balanceAfter: wallet.balance,
+        metadata: {
+          originalTransaction: original.reference,
+          originalTransactionId: originalId,
+          refundProcessed: true,
+          refundMethod: "ADMIN_ASSISTED",
+          adminId: String(adminId),
+          historicalCorrection: true,
+        },
+        session,
+      });
+
+      await FinancialLedger.create(
+        [
+          {
+            type: "EXPENSE",
+            category: "REFUND",
+            amount: EXPECTED_AMOUNT,
+            service: "DATA",
+            user: original.user,
+            transaction: original._id,
+            reference: refundKey,
+            description: "Admin-assisted historical data purchase refund",
+            metadata: {
+              originalTransaction: original.reference,
+              refundTransaction: refund.reference,
+              refundProcessed: true,
+              refundMethod: "ADMIN_ASSISTED",
+              adminId: String(adminId),
+              historicalCorrection: true,
+            },
+          },
+        ],
+        { session }
+      );
+
+      // Preserve the original SUCCESS status and original sale ledger.
+      original.metadata = {
+        ...metadata,
+        refundProcessed: true,
+        refundAmount: EXPECTED_AMOUNT,
+        refundedAt: new Date(),
+        refundMethod: "ADMIN_ASSISTED",
+        refundedBy: String(adminId),
+        refundTransaction: refund.reference,
+      };
+
+      await original.save({ session });
+
+      // Audit record is part of the same transaction as the financial writes.
+      await AdminAuditLog.create(
+        [
+          {
+            actor: adminId,
+            actorName: String(admin.name || "Admin"),
+            actorEmail: String(admin.email || "").toLowerCase(),
+            actorRole: String(admin.role),
+            action: "HISTORICAL_DATA_REFUND",
+            resource: "/api/admin/transactions/historical-refund",
+            method: "POST",
+            statusCode: 200,
+            ipAddress: req.ip,
+            userAgent: req.get("user-agent")?.slice(0, 500),
+            changedFields: [
+              "wallet.balance",
+              "refundTransaction",
+              "financialLedger",
+              "originalTransaction.metadata",
+            ],
+          },
+        ],
+        { session }
+      );
+
+      result = {
+        status: 200,
+        body: {
+          success: true,
+          message: "Historical refund processed successfully.",
+          originalReference: HISTORICAL_REFERENCE,
+          refundReference: refund.reference,
+          amount: EXPECTED_AMOUNT,
+          balanceBefore,
+          balanceAfter: wallet.balance,
+        },
+      };
+    });
+
+    const finalResult = result as {
+      status: number;
+      body: Record<string, unknown>;
+    } | null;
+
+    if (!finalResult) {
+      return res.status(500).json({
+        success: false,
+        message: "Historical refund processing did not produce a result.",
+      });
+    }
+
+    return res.status(finalResult.status).json(finalResult.body);
+  } catch (error) {
+    console.error("Historical data refund error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to process the historical refund. No successful refund should be assumed.",
     });
   } finally {
     await session.endSession();

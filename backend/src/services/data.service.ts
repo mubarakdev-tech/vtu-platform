@@ -1,10 +1,12 @@
-﻿
+
 import mongoose from "mongoose";
 import { validateDataRefundRecords } from "./data-refund-verification";
+import { settleHistoricalDataPurchase } from "./data-historical-settlement.service";
 import { randomUUID } from "crypto";
 import AppError from "../utils/AppError";
 import { getProvider } from "../providers";
 import DataPlan from "../models/dataPlan.model";
+import Provider from "../models/provider.model";
 import Wallet from "../models/wallet.model";
 import Transaction from "../models/transaction.model";
 import User from "../models/user.model";
@@ -24,6 +26,49 @@ type BuyDataInput = {
 };
 
 type PurchaseOutcome = "SUCCESS" | "FAILED" | "PENDING";
+
+
+const validateDataLedgerEntry = (
+  entry: any,
+  expected: {
+    type: "REVENUE" | "EXPENSE";
+    category: "DATA_SALE" | "REFUND";
+    amount: number;
+    userId: string;
+    transactionId: unknown;
+    reference: string;
+    provider: string;
+    isTest: boolean;
+    customerAmount?: number;
+    providerCost?: number;
+    grossProfit?: number;
+  }
+) => {
+  const matches =
+    Boolean(entry) &&
+    String(entry.type || "").toUpperCase() === expected.type &&
+    String(entry.category || "").toUpperCase() === expected.category &&
+    Number(entry.amount) === expected.amount &&
+    String(entry.user?._id || entry.user || "") === expected.userId &&
+    String(entry.transaction?._id || entry.transaction || "") ===
+      String(expected.transactionId) &&
+    String(entry.reference || "") === expected.reference &&
+    String(entry.provider || "").toLowerCase() ===
+      expected.provider.toLowerCase() &&
+    entry.metadata?.isTest === expected.isTest &&
+    (expected.customerAmount === undefined ||
+      Number(entry.customerAmount) === expected.customerAmount) &&
+    (expected.providerCost === undefined ||
+      Number(entry.providerCost) === expected.providerCost) &&
+    (expected.grossProfit === undefined ||
+      Number(entry.grossProfit) === expected.grossProfit);
+
+  if (!matches) {
+    throw new Error(
+      `Data ledger validation failed for ${expected.reference}.`
+    );
+  }
+};
 
 const isDuplicateKeyError = (error: any): boolean => {
   return (
@@ -128,21 +173,101 @@ const returnExistingDataRequest = async (
   existingTransaction: any,
   userId: string
 ) => {
-  const metadata = existingTransaction.metadata || {};
-  const status = String(existingTransaction.status || "PENDING")
+  let currentTransaction = existingTransaction;
+  let status = String(currentTransaction.status || "PENDING")
     .toUpperCase() as PurchaseOutcome;
+  let reconciliationResponse: any = null;
+
+  // Requery an existing pending transaction only when its original
+  // provider reference was persisted. This path never submits another purchase.
+  if (status === "PENDING") {
+    const providerName = String(
+      currentTransaction.metadata?.provider || ""
+    ).toLowerCase().trim();
+    const providerRequestId = String(
+      providerName === "bigisub"
+        ? currentTransaction.metadata?.providerTransactionId || ""
+        : currentTransaction.metadata?.providerRequestId || ""
+    ).trim();
+
+    if (providerName && providerRequestId) {
+      try {
+        // BigiSub documents a minimum 30-second interval between requery
+        // attempts. Claim the interval atomically so customer retries cannot
+        // bypass the same throttle used by the background recovery worker.
+        let mayRequery = true;
+        if (providerName === "bigisub") {
+          const requeryNow = new Date();
+          const requeryCutoff = new Date(requeryNow.getTime() - 30_000);
+          const requeryClaim = await Transaction.findOneAndUpdate(
+            {
+              _id: currentTransaction._id,
+              status: "PENDING",
+              $or: [
+                { "metadata.lastRequeryAt": { $exists: false } },
+                { "metadata.lastRequeryAt": { $lte: requeryCutoff } },
+              ],
+            },
+            {
+              $set: { "metadata.lastRequeryAt": requeryNow },
+            },
+            { new: true }
+          );
+          mayRequery = Boolean(requeryClaim);
+        }
+
+        const provider = getProvider(providerName);
+
+        if (
+          mayRequery &&
+          provider &&
+          provider.checkDataTransactionStatus
+        ) {
+          const providerResult =
+            await provider.checkDataTransactionStatus(providerRequestId);
+
+          if (
+            providerResult.status === "SUCCESS" ||
+            providerResult.status === "FAILED"
+          ) {
+            reconciliationResponse = providerResult;
+
+            const settlement = await settleHistoricalDataPurchase({
+              originalTransaction: currentTransaction,
+              userId,
+              outcome: providerResult.status,
+              providerResponse: providerResult,
+            });
+
+            currentTransaction =
+              settlement.transaction || currentTransaction;
+
+            status = String(settlement.status || "PENDING")
+              .toUpperCase() as PurchaseOutcome;
+          }
+        }
+      } catch (error: any) {
+        console.error(
+          "HISTORICAL DATA RECONCILIATION ERROR:",
+          error?.message || error
+        );
+      }
+    }
+  }
+
+  const metadata = currentTransaction.metadata || {};
 
   const walletBalance = await getLatestWalletBalance(
     userId,
-    Number(existingTransaction.balanceAfter || 0)
+    Number(currentTransaction.balanceAfter || 0)
   );
 
-  const balanceBefore = Number(existingTransaction.balanceBefore || 0);
-  const amountPaid = Number(existingTransaction.amount || 0);
+  const balanceBefore = Number(currentTransaction.balanceBefore || 0);
+  const amountPaid = Number(currentTransaction.amount || 0);
 
   const refundCheck =
     status === "FAILED"
-      ? await verifyDataRefundRecords(existingTransaction, userId)
+      ? await verifyDataRefundRecords(currentTransaction, userId)
       : null;
 
   if (status === "FAILED" && !refundCheck?.valid) {
@@ -159,9 +284,10 @@ const returnExistingDataRequest = async (
             metadata.refundBalanceAfter ??
             walletBalance
         )
-      : Number(existingTransaction.balanceAfter ?? walletBalance);
+      : Number(currentTransaction.balanceAfter ?? walletBalance);
 
   const message =
+    reconciliationResponse?.message ||
     metadata.providerError ||
     metadata.providerMessage ||
     (status === "SUCCESS"
@@ -178,8 +304,11 @@ const returnExistingDataRequest = async (
     amountPaid,
     balanceAfter,
     walletBalance,
-    transaction: existingTransaction,
-    providerResponse: metadata.providerResponse || null,
+    transaction: currentTransaction,
+    providerResponse:
+      reconciliationResponse?.data ||
+      metadata.providerResponse ||
+      null,
     alreadyProcessed: true,
   };
 };
@@ -248,6 +377,43 @@ export const buyData = async ({
 
   const isTestTransaction = account.isTest === true;
 
+  // Prevent a second debit for the same customer/product/recipient while an
+  // earlier request is unresolved, even if the browser generated a new UUID.
+  // This is deliberately fail-closed: a legitimate repeat purchase must wait
+  // until the earlier transaction is confirmed or manually reconciled.
+  const unresolvedSameProductRequest: any = await Transaction.findOne({
+    user: userId,
+    type: "DEBIT",
+    category: "DATA",
+    status: "PENDING",
+    "metadata.network": normalizedNetwork,
+    "metadata.phone": normalizedPhone,
+    "metadata.plan": String(plan),
+    "metadata.isTest": isTestTransaction,
+  }).sort({ createdAt: -1 });
+
+  if (unresolvedSameProductRequest) {
+    return returnExistingDataRequest(
+      unresolvedSameProductRequest,
+      userId
+    );
+  }
+
+  const activeDataProviders = await Provider.find({
+    active: true,
+    supportsData: true,
+    activeForData: true,
+  }).limit(2);
+
+  if (activeDataProviders.length !== 1) {
+    throw new AppError(
+      "Data purchases are temporarily unavailable. Please try again later.",
+      409
+    );
+  }
+
+  const providerRecord: any = activeDataProviders[0];
+
   const savedDataPlan = await DataPlan.findOne({
     _id: plan,
     network: {
@@ -257,7 +423,9 @@ export const buyData = async ({
     active: true,
   })
     .populate("provider")
-    .populate("providerPlan");
+    .populate("providerPlan")
+    .populate("providerMappings.provider")
+    .populate("providerMappings.providerPlan");
 
   if (!savedDataPlan) {
     throw new AppError(
@@ -266,32 +434,64 @@ export const buyData = async ({
     );
   }
 
-  const providerRecord: any = savedDataPlan.provider;
-  const providerPlan: any = savedDataPlan.providerPlan;
+  const activeProviderId = String(providerRecord._id);
 
-  if (!providerRecord || !providerRecord.active) {
-    throw new AppError(
-      "The provider mapped to this plan is not available.",
-      409
+  const providerMappings: any[] = Array.isArray(
+    savedDataPlan.providerMappings
+  )
+    ? savedDataPlan.providerMappings
+    : [];
+
+  const selectedMapping = providerMappings.find((mapping: any) => {
+    const mappedProviderId = String(
+      mapping.provider?._id || mapping.provider || ""
     );
+
+    return mappedProviderId === activeProviderId;
+  });
+
+  let providerPlan: any = selectedMapping?.providerPlan || null;
+
+  // Backward compatibility for existing plans without a mapping entry.
+  if (!providerPlan) {
+    const legacyProviderId = String(
+      (savedDataPlan.provider as any)?._id ||
+      savedDataPlan.provider ||
+      ""
+    );
+
+    if (legacyProviderId === activeProviderId) {
+      providerPlan = savedDataPlan.providerPlan;
+    }
   }
 
-  if (!providerRecord.activeForData) {
+  if (!providerRecord.active) {
     throw new AppError(
-      "This data plan is not available through the currently selected Data provider.",
+      "The selected data provider is not available.",
       409
     );
   }
 
   if (!providerPlan || !providerPlan.active) {
     throw new AppError(
-      "The provider plan mapped to this AbuPay plan is not available.",
+      "This data plan is temporarily unavailable through the selected provider.",
+      409
+    );
+  }
+
+  const mappedProviderId = String(
+    providerPlan.provider?._id || providerPlan.provider || ""
+  );
+
+  if (mappedProviderId !== activeProviderId) {
+    throw new AppError(
+      "The provider mapping for this data plan is invalid.",
       409
     );
   }
 
   const customerAmount = Number(savedDataPlan.amount);
-  const providerAmount = Number(providerPlan.providerCost);
+  let providerAmount = Number(providerPlan.providerCost);
   const providerPlanCode = String(
     providerPlan.providerPlanCode || ""
   ).trim();
@@ -303,7 +503,15 @@ export const buyData = async ({
     );
   }
 
-  if (!Number.isFinite(providerAmount) || providerAmount < 0) {
+  const providerName = String(providerRecord.key || "")
+    .toLowerCase()
+    .trim();
+
+  if (
+    providerName !== "vtuagent" &&
+    providerName !== "bigisub" &&
+    (!Number.isFinite(providerAmount) || providerAmount < 0)
+  ) {
     throw new AppError(
       "The saved provider buying cost is invalid.",
       409
@@ -317,17 +525,6 @@ export const buyData = async ({
     );
   }
 
-  if (customerAmount <= providerAmount) {
-    throw new AppError(
-      "This data plan is temporarily unavailable because its selling price must be higher than the provider cost. Please contact support.",
-      409
-    );
-  }
-
-  const providerName = String(providerRecord.key || "")
-    .toLowerCase()
-    .trim();
-
   const selectedProvider = getProvider(providerName);
 
   if (
@@ -337,6 +534,76 @@ export const buyData = async ({
     throw new AppError(
       "The mapped provider does not support data purchase.",
       409
+    );
+  }
+
+  if (providerName === "vtuagent" || providerName === "bigisub") {
+    if (typeof selectedProvider.getDataPlans !== "function") {
+      throw new AppError(
+        `${providerName} live data pricing is unavailable. No wallet debit was made.`,
+        503
+      );
+    }
+
+    const livePlans = await selectedProvider.getDataPlans(normalizedNetwork);
+    const livePlan = livePlans.find(
+      (item) => String(item.variation_code || "") === providerPlanCode
+    );
+    const liveProviderCost = Number(
+      providerName === "vtuagent"
+        ? livePlan?.amount
+        : livePlan?.corporate_amount
+    );
+
+    if (
+      !livePlan ||
+      !Number.isFinite(liveProviderCost) ||
+      liveProviderCost < 0
+    ) {
+      throw new AppError(
+        `${providerName} could not verify the current buying cost for this data plan. No wallet debit was made.`,
+        409
+      );
+    }
+
+    // Keep saved provider cost aligned with the current provider API price.
+    // AbuPay's customer selling price is never changed by provider sync.
+    providerAmount = liveProviderCost;
+    if (Number(providerPlan.providerCost) !== liveProviderCost) {
+      providerPlan.providerCost = liveProviderCost;
+      providerPlan.metadata = {
+        ...(providerPlan.metadata || {}),
+        catalogueSource: providerName,
+        catalogueAmount:
+          Number.isFinite(Number(livePlan.amount))
+            ? Number(livePlan.amount)
+            : liveProviderCost,
+        catalogueCheckedAt: new Date(),
+      };
+      await providerPlan.save();
+    }
+  }
+
+  if (customerAmount <= providerAmount) {
+    throw new AppError(
+      "This data plan is temporarily unavailable because its selling price must be higher than the verified provider cost. Please contact support.",
+      409
+    );
+  }
+
+  // Generate the provider reference before the wallet debit so it is
+  // persisted in the same atomic transaction as the pending debit.
+  // If the process stops immediately after the debit commits, recovery
+  // still has the exact reference needed to query the provider.
+  const providerRequestId = selectedProvider.createDataRequestId?.();
+
+  if (
+    (providerName === "vtpass" || providerName === "vtuagent") &&
+    !providerRequestId
+  ) {
+    throw new AppError(
+      `${providerName} request reference could not be generated. The purchase was not submitted.`,
+      503
     );
   }
 
@@ -356,6 +623,32 @@ export const buyData = async ({
 
   try {
     await debitSession.withTransaction(async () => {
+      // Repeat the unresolved-purchase check inside the same transaction as
+      // the wallet write. The wallet document is shared by all purchases for
+      // this user, so concurrent attempts serialize on that write; a retried
+      // transaction then observes the first committed PENDING transaction.
+      // The earlier preflight check is only an optimization, not the guard.
+      const pendingSameProduct: any = await Transaction.findOne({
+        user: userId,
+        type: "DEBIT",
+        category: "DATA",
+        status: "PENDING",
+        "metadata.network": normalizedNetwork,
+        "metadata.phone": normalizedPhone,
+        "metadata.plan": String(plan),
+        "metadata.isTest": isTestTransaction,
+      })
+        .sort({ createdAt: -1 })
+        .session(debitSession);
+
+      if (pendingSameProduct) {
+        const pendingConflict: any = new Error(
+          "An unresolved data purchase already exists for this customer and product."
+        );
+        pendingConflict.code = "DATA_PENDING_CONFLICT";
+        throw pendingConflict;
+      }
+
       const walletBefore = await Wallet.findOneAndUpdate(
         {
           user: userId,
@@ -406,6 +699,7 @@ export const buyData = async ({
           providerCost: providerAmount,
           batchReference,
           requestId: normalizedRequestId,
+          providerRequestId: providerRequestId || null,
           purchaseStatus: "PENDING",
           refundProcessed: false,
           isTest: isTestTransaction,
@@ -414,6 +708,31 @@ export const buyData = async ({
       });
     });
   } catch (error: any) {
+    // A concurrent request for the same customer/product may have won the
+    // wallet-write race. The aborted transaction has not committed a debit.
+    // Return the winning pending transaction rather than starting another.
+    if (error?.code === "DATA_PENDING_CONFLICT") {
+      const pendingTransaction: any = await Transaction.findOne({
+        user: userId,
+        type: "DEBIT",
+        category: "DATA",
+        status: "PENDING",
+        "metadata.network": normalizedNetwork,
+        "metadata.phone": normalizedPhone,
+        "metadata.plan": String(plan),
+        "metadata.isTest": isTestTransaction,
+      }).sort({ createdAt: -1 });
+
+      if (pendingTransaction) {
+        return returnExistingDataRequest(pendingTransaction, userId);
+      }
+
+      throw new AppError(
+        "A data purchase is already being processed. Please check your transaction history before trying again.",
+        409
+      );
+    }
+
     /*
      * A concurrent identical request may have committed first.
      * The losing transaction is aborted, including its wallet debit.
@@ -459,9 +778,7 @@ export const buyData = async ({
 
   console.log("\n======================================");
   console.log("DATA PROVIDER REQUEST");
-  console.log("User ID:", userId);
   console.log("Network:", normalizedNetwork);
-  console.log("Phone:", normalizedPhone);
   console.log("AbuPay Plan:", savedDataPlan.name);
   console.log("Selling Price:", customerAmount);
   console.log("Provider:", providerName);
@@ -471,11 +788,33 @@ export const buyData = async ({
   console.log("======================================\n");
 
   try {
+    const submissionMarkedTransaction = await Transaction.findOneAndUpdate(
+      {
+        _id: purchaseTransaction._id,
+        status: "PENDING",
+      },
+      {
+        $set: {
+          "metadata.providerSubmissionStartedAt": new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!submissionMarkedTransaction) {
+      throw new Error(
+        "The pending purchase could not be marked before provider submission. The provider was not contacted."
+      );
+    }
+
+    purchaseTransaction = submissionMarkedTransaction;
+
     providerResult = await selectedProvider.buyData({
       network: normalizedNetwork,
       phone: normalizedPhone,
       plan: providerPlanCode,
       amount: providerAmount,
+      requestId: providerRequestId,
     });
   } catch (error: any) {
     providerCallError =
@@ -544,6 +883,16 @@ export const buyData = async ({
     outcome = "PENDING";
   }
 
+  // Keep the exact reference generated and persisted before the debit.
+  // A provider response must not replace the reference used for requery.
+  const resolvedProviderRequestId =
+    providerRequestId ||
+    providerResult?.request_id ||
+    providerResult?.data?.request_id ||
+    providerResult?.data?.data?.request_id ||
+    purchaseTransaction?.metadata?.providerRequestId ||
+    null;
+
   const providerReference =
     providerResult?.providerReference ||
     providerResult?.data?.data?.reference ||
@@ -563,6 +912,7 @@ export const buyData = async ({
   const providerMetadata = {
     provider: providerName,
     providerStatus: explicitProviderStatus || "UNKNOWN",
+    providerRequestId: resolvedProviderRequestId,
     providerReference,
     providerTransactionId,
     providerResponse: providerResult,
@@ -635,7 +985,7 @@ export const buyData = async ({
 
         const grossProfit = customerAmount - providerAmount;
 
-        await createFinancialLedgerEntry({
+        const saleLedgerEntry = await createFinancialLedgerEntry({
           type: "REVENUE",
           category: "DATA_SALE",
           amount: customerAmount,
@@ -663,6 +1013,20 @@ export const buyData = async ({
           session: finalSession,
         });
 
+        validateDataLedgerEntry(saleLedgerEntry, {
+          type: "REVENUE",
+          category: "DATA_SALE",
+          amount: customerAmount,
+          customerAmount,
+          providerCost: providerAmount,
+          grossProfit,
+          userId: String(userId),
+          transactionId: currentTransaction._id,
+          reference: `DATA-SALE-${currentTransaction._id}`,
+          provider: providerName,
+          isTest: isTestTransaction,
+        });
+
         finalStatus = "SUCCESS";
         finalTransaction = currentTransaction;
         finalWalletBalance = balanceAfterDebit;
@@ -683,11 +1047,23 @@ export const buyData = async ({
             );
           }
 
-          const verifiedRefundBalance = Number(
+          const recordedRefundBalance =
             refundCheck.refundTransaction!.balanceAfter ??
-              existingMetadata.refundBalanceAfter ??
-              balanceAfterDebit
-          );
+            existingMetadata.refundBalanceAfter;
+          const verifiedRefundBalance = Number(recordedRefundBalance);
+
+          if (
+            (typeof recordedRefundBalance !== "number" &&
+              typeof recordedRefundBalance !== "string") ||
+            (typeof recordedRefundBalance === "string" &&
+              recordedRefundBalance.trim() === "") ||
+            !Number.isFinite(verifiedRefundBalance) ||
+            verifiedRefundBalance < 0
+          ) {
+            throw new Error(
+              "Existing data refund has no verifiable wallet balance. Automatic finalization stopped for reconciliation."
+            );
+          }
 
           currentTransaction.status = "FAILED";
           currentTransaction.metadata = {
@@ -745,7 +1121,7 @@ export const buyData = async ({
           session: finalSession,
         });
 
-        await createTransaction({
+        const refundTransaction = await createTransaction({
           userId,
           type: "CREDIT",
           category: "REFUND",
@@ -772,7 +1148,7 @@ export const buyData = async ({
           session: finalSession,
         });
 
-        await createFinancialLedgerEntry({
+        const refundLedgerEntry = await createFinancialLedgerEntry({
           type: "EXPENSE",
           category: "REFUND",
           amount: customerAmount,
@@ -793,6 +1169,30 @@ export const buyData = async ({
           },
           session: finalSession,
         });
+
+        validateDataLedgerEntry(refundLedgerEntry, {
+          type: "EXPENSE",
+          category: "REFUND",
+          amount: customerAmount,
+          userId: String(userId),
+          transactionId: currentTransaction._id,
+          reference: `DATA-REFUND-${currentTransaction._id}`,
+          provider: providerName,
+          isTest: isTestTransaction,
+        });
+
+        const createdRefundCheck = validateDataRefundRecords(
+          currentTransaction,
+          String(userId),
+          refundTransaction,
+          refundLedgerEntry
+        );
+
+        if (!createdRefundCheck.valid) {
+          throw new Error(
+            "New data refund records failed verification. The refund transaction was rolled back."
+          );
+        }
 
         finalStatus = "FAILED";
         finalTransaction = currentTransaction;
@@ -883,4 +1283,3 @@ export const buyData = async ({
     providerResponse: providerResult?.data || providerResult,
   };
 };
-

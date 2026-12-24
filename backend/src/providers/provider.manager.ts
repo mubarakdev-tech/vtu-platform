@@ -11,7 +11,7 @@ import {
 
 import { vtpassProvider } from "./vtpass/vtpass.provider";
 import { bigisubProvider } from "./bigisub/bigisub.provider";
-import { maskawaProvider } from "./maskawa/maskawa.provider";
+import { vtuagentProvider } from "./vtuagent/vtuagent.provider";
 
 // ==========================================
 // REGISTERED PROVIDERS
@@ -44,8 +44,8 @@ const providerRegistry: Record<
 > = {
   vtpass: vtpassProvider,
   bigisub: bigisubProvider,
-  maskawa: maskawaProvider,
-};
+  vtuagent: vtuagentProvider,
+  };
 
 // ==========================================
 // GET ACTIVE AIRTIME PROVIDERS
@@ -56,6 +56,7 @@ const getActiveAirtimeProviders =
 
     const databaseProviders =
       await Provider.find({
+        key: "vtpass",
         active: true,
         supportsAirtime: true,
       })
@@ -102,6 +103,7 @@ const getActiveDataProviders =
       await Provider.find({
         active: true,
         supportsData: true,
+        activeForData: true,
       })
         .sort({
           sortOrder: 1,
@@ -346,11 +348,6 @@ export const buyAirtimeThroughProviders =
     );
 
     console.log(
-      "Phone:",
-      request.phone
-    );
-
-    console.log(
       "Amount:",
       request.amount
     );
@@ -551,11 +548,6 @@ export const buyDataThroughProviders =
     console.log(
       "Network:",
       request.network
-    );
-
-    console.log(
-      "Phone:",
-      request.phone
     );
 
     console.log(

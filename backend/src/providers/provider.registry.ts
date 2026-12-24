@@ -11,7 +11,7 @@ import {
 
 import { vtpassProvider } from "./vtpass/vtpass.provider";
 import { bigisubProvider } from "./bigisub/bigisub.provider";
-import { maskawaProvider } from "./maskawa/maskawa.provider";
+import { vtuagentProvider } from "./vtuagent/vtuagent.provider";
 
 // ==========================================
 // REGISTERED ABUPAY PROVIDERS
@@ -34,9 +34,9 @@ const providerRegistry: Record<
 
   // Additional customer-selectable provider
   bigisub: bigisubProvider,
+  // Additional data-only provider (not enabled by default)
+  vtuagent: vtuagentProvider,
 
-  // Maskawa provider
-  maskawa: maskawaProvider,
 
   // Future providers:
   //
@@ -53,6 +53,7 @@ const getActiveAirtimeProviders =
 
     const databaseProviders =
       await Provider.find({
+        key: "vtpass",
         active: true,
         supportsAirtime: true,
       })
@@ -101,6 +102,7 @@ const getActiveDataProviders =
       await Provider.find({
         active: true,
         supportsData: true,
+        activeForData: true,
       })
         .sort({
           sortOrder: 1,
@@ -400,11 +402,6 @@ export const buyAirtimeWithProvider =
     );
 
     console.log(
-      "Phone:",
-      request.phone
-    );
-
-    console.log(
       "Amount:",
       request.amount
     );
@@ -582,11 +579,6 @@ export const buyDataWithProvider =
     console.log(
       "Network:",
       request.network
-    );
-
-    console.log(
-      "Phone:",
-      request.phone
     );
 
     console.log(

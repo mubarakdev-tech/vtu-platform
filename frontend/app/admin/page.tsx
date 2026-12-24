@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { FormEvent, useEffect, useState } from "react";
 import { formatMoney as formatNaira } from "@/lib/format-money";
@@ -9,6 +9,14 @@ interface User {
   email: string;
   phone?: string | null;
   role?: string;
+}
+
+interface DataPricingProviderMapping {
+  provider: { key?: string; displayName?: string } | null;
+  providerPlan: { id: string; name: string; code: string; active: boolean } | null;
+  providerCost: number | null;
+  expectedProfit: number | null;
+  costStatus: string;
 }
 
 interface DataPricingPlan {
@@ -24,8 +32,8 @@ interface DataPricingPlan {
   expectedProfit: number | null;
   active: boolean;
   costStatus: string;
+  providerMappings?: DataPricingProviderMapping[];
 }
-
 interface DataPricingProvider {
   key: string;
   displayName: string;
@@ -397,6 +405,9 @@ export default function Home() {
   const [pricingMessage, setPricingMessage] = useState("");
   const [pricingDrafts, setPricingDrafts] = useState<
     Record<string, { sellingPrice: string; providerCost: string }>
+  >({});
+  const [providerCostDrafts, setProviderCostDrafts] = useState<
+    Record<string, Record<string, string>>
   >({});
   const [pricingSaving, setPricingSaving] = useState<string | null>(null);
 
@@ -1588,7 +1599,23 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
         throw new Error(result.message || "Unable to load data pricing.");
       }
 
-      const plans: DataPricingPlan[] = Array.isArray(result.data) ? result.data : [];
+      const rawPlans: DataPricingPlan[] = Array.isArray(result.data) ? result.data : [];
+      const plans = rawPlans.map((plan) => {
+        if (plan.providerMappings?.length || !plan.provider?.key || !plan.providerPlan) {
+          return plan;
+        }
+
+        return {
+          ...plan,
+          providerMappings: [{
+            provider: plan.provider,
+            providerPlan: plan.providerPlan,
+            providerCost: plan.providerCost,
+            expectedProfit: plan.expectedProfit,
+            costStatus: plan.costStatus,
+          }],
+        };
+      });
       setPricingPlans(plans);
       await loadMappingProviders(plans);
 
@@ -1603,6 +1630,29 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
             };
           }
         }
+        return next;
+      });
+      setProviderCostDrafts((previous) => {
+        const next = { ...previous };
+
+        for (const plan of plans) {
+          const planDrafts = { ...(next[plan.id] || {}) };
+
+          for (const mapping of plan.providerMappings || []) {
+            const providerKey = mapping.provider?.key;
+            if (!providerKey) continue;
+
+            if (planDrafts[providerKey] === undefined) {
+              planDrafts[providerKey] =
+                mapping.providerCost === null
+                  ? ""
+                  : String(mapping.providerCost);
+            }
+          }
+
+          next[plan.id] = planDrafts;
+        }
+
         return next;
       });
     } catch (err) {
@@ -1669,34 +1719,43 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
   };
 
   // Save provider buying cost independently, with explicit confirmation
-  const saveProviderCost = async (plan: DataPricingPlan) => {
-    const draft = pricingDrafts[plan.id];
-    if (!draft) return;
+  const saveProviderCost = async (
+    plan: DataPricingPlan,
+    providerKey: string
+  ) => {
+    const mapping = (plan.providerMappings || []).find(
+      (item) => item.provider?.key === providerKey
+    );
 
-    if (!plan.providerPlan) {
-      setPricingError("Map this plan to a provider plan before updating its cost.");
+    if (!mapping?.providerPlan) {
+      setPricingError("This provider has no mapped plan. Map it before updating its cost.");
       return;
     }
 
-    const providerCost = Number(draft.providerCost);
+    const rawCost = providerCostDrafts[plan.id]?.[providerKey];
 
-    if (
-      draft.providerCost.trim() === "" ||
-      !Number.isFinite(providerCost) ||
-      providerCost < 0
-    ) {
+    if (rawCost === undefined || rawCost.trim() === "") {
       setPricingError("Enter a valid non-negative provider cost.");
       return;
     }
 
+    const providerCost = Number(rawCost);
+
+    if (!Number.isFinite(providerCost) || providerCost < 0) {
+      setPricingError("Enter a valid non-negative provider cost.");
+      return;
+    }
+
+    const providerName = mapping.provider?.displayName || providerKey;
+
     const confirmed = window.confirm(
-      `Confirm provider buying cost update for ${plan.name}?\n\nNew provider cost: ${formatMoney(providerCost)}\n\nThis will update the linked provider plan cost only. The customer selling price will not change.`
+      `Confirm ${providerName} buying cost update for ${plan.name}?\n\nProvider plan: ${mapping.providerPlan.name} (${mapping.providerPlan.code})\nNew provider cost: ${formatMoney(providerCost)}\n\nOnly this provider's mapped cost will be updated. The customer selling price and other provider mappings will not change.`
     );
 
     if (!confirmed) return;
 
     try {
-      setPricingSaving(`${plan.id}-cost`);
+      setPricingSaving(`${plan.id}-${providerKey}-cost`);
       setPricingError("");
       setPricingMessage("");
 
@@ -1709,6 +1768,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
           body: JSON.stringify({
             providerCost,
             costConfirmed: true,
+            providerKey,
           }),
         }
       );
@@ -1719,15 +1779,15 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
         throw new Error(result.message || "Unable to save provider cost.");
       }
 
-      setPricingDrafts((previous) => ({
+      setProviderCostDrafts((previous) => ({
         ...previous,
         [plan.id]: {
-          ...previous[plan.id],
-          providerCost: String(providerCost),
+          ...(previous[plan.id] || {}),
+          [providerKey]: String(providerCost),
         },
       }));
 
-      setPricingMessage(`Provider buying cost saved for ${plan.name}.`);
+      setPricingMessage(`${providerName} buying cost saved for ${plan.name}.`);
       await loadDataPricing();
     } catch (err) {
       setPricingError(
@@ -1737,7 +1797,6 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
       setPricingSaving(null);
     }
   };
-
   // Enable or disable a data plan
   const toggleDataPlan = async (plan: DataPricingPlan) => {
     try {
@@ -4465,7 +4524,6 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
               {pricingPlans.map((plan) => {
                 const draft = pricingDrafts[plan.id];
                 const selling = Number(draft?.sellingPrice);
-                const cost = Number(draft?.providerCost);
                 const sellingValid = Boolean(
                   draft &&
                   draft.sellingPrice.trim() !== "" &&
@@ -4473,27 +4531,45 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                   selling > 0
                 );
 
-                const costValid = Boolean(
-                  draft &&
-                  draft.providerCost.trim() !== "" &&
-                  Number.isFinite(cost) &&
-                  cost >= 0
+                const providerMappings = (plan.providerMappings || []).filter(
+                  (mapping) => Boolean(mapping.provider?.key && mapping.providerPlan)
                 );
 
-                const profit =
-                  sellingValid && costValid ? selling - cost : null;
+                const providerCostRows = providerMappings.map((mapping) => {
+                  const providerKey = mapping.provider!.key!;
+                  const rawCost =
+                    providerCostDrafts[plan.id]?.[providerKey] ??
+                    (mapping.providerCost === null
+                      ? ""
+                      : String(mapping.providerCost));
+                  const cost = Number(rawCost);
+                  const costValid =
+                    rawCost.trim() !== "" &&
+                    Number.isFinite(cost) &&
+                    cost >= 0;
+                  const profit =
+                    sellingValid && costValid ? selling - cost : null;
+                  const grossMargin =
+                    profit !== null && selling > 0
+                      ? (profit / selling) * 100
+                      : null;
+                  const markup =
+                    profit !== null && cost > 0
+                      ? (profit / cost) * 100
+                      : null;
 
-                const grossMargin =
-                  profit !== null && selling > 0
-                    ? (profit / selling) * 100
-                    : null;
-
-                const markup =
-                  profit !== null && cost > 0
-                    ? (profit / cost) * 100
-                    : null;
-
-                const belowCost = profit !== null && profit <= 0;
+                  return {
+                    mapping,
+                    providerKey,
+                    rawCost,
+                    cost,
+                    costValid,
+                    profit,
+                    grossMargin,
+                    markup,
+                    belowCost: profit !== null && profit <= 0,
+                  };
+                });
 
                 return (
                   <details key={plan.id} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -4505,14 +4581,12 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                           {plan.validity ? `  |  ${plan.validity}` : ""}
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
-                          Provider: {plan.provider?.displayName || "Not mapped"}
-                          {" | "}Provider plan: {plan.providerPlan?.name || "Not mapped"}
+                          Mapped providers: {providerMappings.length}
+                          {" | "}Customer selling price:{" "}
+                          <strong>
+                            {sellingValid ? formatMoney(selling) : "Not set"}
+                          </strong>
                         </p>
-                        <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
-                          <span>Buying cost: <strong>{costValid ? formatMoney(cost) : "Not set"}</strong></span>
-                          <span>Selling price: <strong>{sellingValid ? formatMoney(selling) : "Not set"}</strong></span>
-                          <span>Expected profit: <strong>{profit !== null ? formatMoney(profit) : "Unavailable"}</strong></span>
-                        </div>
                       </div>
                       <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
                         plan.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"
@@ -4521,37 +4595,10 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                       </span>
                     </summary>
 
-                    <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm">
-                        <span className="mb-1 block text-slate-600">
-                          Provider buying cost (NGN)
-                        </span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={draft?.providerCost ?? ""}
-                          onChange={(event) =>
-                            setPricingDrafts((previous) => ({
-                              ...previous,
-                              [plan.id]: {
-                                sellingPrice:
-                                  previous[plan.id]?.sellingPrice ??
-                                  String(plan.sellingPrice),
-                                providerCost: event.target.value,
-                              },
-                            }))
-                          }
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                        />
-                        <span className="mt-1 block text-xs text-slate-500">
-                          Provider purchase cost
-                        </span>
-                      </label>
-
-                      <label className="block text-sm">
-                        <span className="mb-1 block text-slate-600">
-                          Customer selling price (NGN)
+                        <span className="mb-1 block font-medium text-slate-700">
+                          Shared customer selling price (NGN)
                         </span>
                         <input
                           type="number"
@@ -4574,63 +4621,147 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                           className="w-full rounded-lg border border-slate-300 px-3 py-2"
                         />
                         <span className="mt-1 block text-xs text-slate-500">
-                          Customer purchase price
+                          One AbuPay customer price shared by all mapped providers.
                         </span>
                       </label>
 
                       <div className="rounded-lg bg-slate-50 p-3">
                         <span className="block text-sm text-slate-600">
-                          Expected profit
+                          Provider mappings
                         </span>
                         <p className="mt-1 text-lg font-bold">
-                          {profit !== null ? formatMoney(profit) : "Unavailable"}
+                          {providerMappings.length}
                         </p>
                         <span className="text-xs text-slate-500">
-                          Per successful sale
-                        </span>
-                      </div>
-
-                      <div className="rounded-lg bg-slate-50 p-3">
-                        <span className="block text-sm text-slate-600">
-                          Gross margin
-                        </span>
-                        <p className="mt-1 text-lg font-bold">
-                          {grossMargin !== null
-                            ? `${grossMargin.toFixed(2)}%`
-                            : "Unavailable"}
-                        </p>
-                        <span className="text-xs text-slate-500">
-                          Markup: {markup !== null ? `${markup.toFixed(2)}%` : "N/A"}
+                          Each provider retains its own plan and buying cost.
                         </span>
                       </div>
                     </div>
 
-                    {belowCost && (
-                      <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                        Warning: The customer selling price is at or below the
-                        provider buying cost. This plan cannot pass the existing
-                        backend purchase-profit restriction until its pricing is corrected.
-                      </div>
-                    )}
+                    <div className="mt-5 space-y-3">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Provider-specific buying costs and profitability
+                      </h4>
 
-                    {profit !== null && profit > 0 && (
-                      <p className="mt-2 text-xs text-emerald-700">
-                        This plan currently has a positive expected gross profit.
-                      </p>
-                    )}
+                      {providerCostRows.length === 0 && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                          No provider mapping is configured for this AbuPay plan. Add a provider mapping below before updating a provider cost.
+                        </p>
+                      )}
 
-                    {!costValid && (
-                      <p className="mt-2 text-xs text-amber-700">
-                        Enter a valid provider cost to calculate profit and margins.
-                      </p>
-                    )}
+                      {providerCostRows.map((row) => (
+                        <div
+                          key={row.providerKey}
+                          className="rounded-xl border border-slate-200 p-4"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <h5 className="font-semibold text-slate-900">
+                                {row.mapping.provider?.displayName || row.providerKey}
+                              </h5>
+                              <p className="mt-1 text-xs text-slate-500">
+                                {row.mapping.providerPlan?.name}{" "}
+                                | Code: {row.mapping.providerPlan?.code}
+                              </p>
+                            </div>
+                            <span className={`rounded-full px-2 py-1 text-xs font-semibold ${
+                              row.mapping.providerPlan?.active
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-amber-50 text-amber-700"
+                            }`}>
+                              {row.mapping.providerPlan?.active ? "Provider plan active" : "Provider plan inactive"}
+                            </span>
+                          </div>
 
-                    {!plan.providerPlan && (
-                      <p className="mt-3 text-sm text-amber-700">
-                        This plan has no linked provider plan. Verify its mapping before use.
-                      </p>
-                    )}
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <label className="block text-sm">
+                              <span className="mb-1 block text-slate-600">
+                                Buying cost (NGN)
+                              </span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={row.rawCost}
+                                onChange={(event) =>
+                                  setProviderCostDrafts((previous) => ({
+                                    ...previous,
+                                    [plan.id]: {
+                                      ...(previous[plan.id] || {}),
+                                      [row.providerKey]: event.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                              />
+                            </label>
 
+                            <div className="rounded-lg bg-slate-50 p-3">
+                              <span className="block text-xs text-slate-500">
+                                Expected profit per sale
+                              </span>
+                              <p className="mt-1 font-bold">
+                                {row.profit !== null
+                                  ? formatMoney(row.profit)
+                                  : "Unavailable"}
+                              </p>
+                            </div>
+
+                            <div className="rounded-lg bg-slate-50 p-3">
+                              <span className="block text-xs text-slate-500">
+                                Gross margin
+                              </span>
+                              <p className="mt-1 font-bold">
+                                {row.grossMargin !== null
+                                  ? `${row.grossMargin.toFixed(2)}%`
+                                  : "Unavailable"}
+                              </p>
+                              <span className="text-xs text-slate-500">
+                                Markup: {row.markup !== null
+                                  ? `${row.markup.toFixed(2)}%`
+                                  : "N/A"}
+                              </span>
+                            </div>
+
+                            <div className="flex items-end">
+                              <button
+                                type="button"
+                                onClick={() => saveProviderCost(plan, row.providerKey)}
+                                disabled={
+                                  pricingSaving !== null ||
+                                  !row.costValid
+                                }
+                                className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                              >
+                                {pricingSaving === `${plan.id}-${row.providerKey}-cost`
+                                  ? "Saving cost..."
+                                  : "Save this provider cost"}
+                              </button>
+                            </div>
+                          </div>
+
+                          {row.belowCost && (
+                            <p className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                              Warning: The shared customer selling price is at or below this provider's buying cost. Purchases through this mapping will remain restricted by the existing backend profit check.
+                            </p>
+                          )}
+
+                          {!row.costValid && (
+                            <p className="mt-2 text-xs text-amber-700">
+                              Enter a valid buying cost to calculate profitability for this provider.
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-4">
+                      {!sellingValid && (
+                        <p className="text-xs text-amber-700">
+                          Enter a valid customer selling price before saving.
+                        </p>
+                      )}
+                    </div>
                     {/* Provider mapping */}
                     <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4">
                       <h3 className="text-sm font-bold text-slate-900">Provider mapping</h3>
@@ -4771,20 +4902,7 @@ const saveAdminAirtimePricing = async (providerKey: string) => {
                     </div>
 
                     <div className="mt-4 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => saveProviderCost(plan)}
-                        disabled={
-                          pricingSaving !== null ||
-                          !plan.providerPlan ||
-                          !costValid
-                        }
-                        className="rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50"
-                      >
-                        {pricingSaving === `${plan.id}-cost`
-                          ? "Saving provider cost..."
-                          : "Save provider cost"}
-                      </button>
+
 
                       <button
                         type="button"

@@ -1,4 +1,4 @@
-﻿// ==========================================
+// ==========================================
 // ABUPAY PROVIDER INTERFACE
 // ==========================================
 
@@ -15,13 +15,16 @@ export interface DataPurchaseRequest {
   phone: string;
   plan: string;
   amount: number;
+  corporate_amount?: number;
   provider?: string;
+  requestId?: string;
 }
 
 export interface DataPlan {
   name: string;
   variation_code: string;
   amount: number;
+  corporate_amount?: number;
   provider?: string;
   raw?: any;
 }
@@ -33,33 +36,20 @@ export type ProviderTransactionStatus =
 
 export interface ProviderResponse {
   success: boolean;
-
   message: string;
-
   status?: ProviderTransactionStatus;
-
   data?: any;
-
   request_id?: string;
-
   provider?: string;
-
   retryable?: boolean;
-
   uncertain?: boolean;
-
   providerReference?: string;
-
   providerStatus?: string;
-
   providerCost?: number;
 }
 
 export interface VTUProvider {
-  // IMPORTANT:
-  // Every registered provider must have a key.
   key: string;
-
   displayName?: string;
 
   buyAirtime(
@@ -70,11 +60,17 @@ export interface VTUProvider {
     request: DataPurchaseRequest
   ): Promise<ProviderResponse>;
 
+  createDataRequestId?(): string;
+
   getDataPlans?(
     network: string
   ): Promise<DataPlan[]>;
 
   checkTransactionStatus?(
+    requestId: string
+  ): Promise<ProviderResponse>;
+
+  checkDataTransactionStatus?(
     requestId: string
   ): Promise<ProviderResponse>;
 

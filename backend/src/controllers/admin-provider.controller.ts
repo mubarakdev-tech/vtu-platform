@@ -158,9 +158,18 @@ export const getAdminProviders = async (
       )
       .lean();
 
+    // Expose AbuPay's approved service capabilities even if an older
+    // database record still has a legacy supportsAirtime=true flag.
+    const approvedProviders = providers.map((provider: any) => ({
+      ...provider,
+      supportsAirtime: provider.key === "vtpass",
+      activeForAirtime:
+        provider.key === "vtpass" && provider.activeForAirtime === true,
+    }));
+
     return res.status(200).json({
       success: true,
-      data: providers,
+      data: approvedProviders,
     });
   } catch (error) {
     next(error);
@@ -185,8 +194,18 @@ export const setActiveAirtimeProvider = async (
 
     try {
       const selectedProvider = await session.withTransaction(async () => {
+        // AbuPay's approved architecture keeps VTpass as the sole airtime
+        // provider. Data providers must not become airtime providers through
+        // a stale database capability flag or an admin selection.
+        if (providerKey !== "vtpass") {
+          throw new AppError(
+            "VTpass is the only provider approved for airtime purchases.",
+            409
+          );
+        }
+
         const provider = await Provider.findOne({
-          key: providerKey,
+          key: "vtpass",
           active: true,
           supportsAirtime: true,
         }).session(session);

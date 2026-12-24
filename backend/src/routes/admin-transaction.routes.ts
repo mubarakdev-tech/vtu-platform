@@ -6,9 +6,17 @@ import { auditAdminActivity } from "../middleware/adminAudit.middleware";
 import {
   getAdminTransactions,
   adminRefundTransaction,
+  adminHistoricalDataRefund,
 } from "../controllers/admin-transaction.controller";
 
 const router = Router();
+
+router.post(
+  "/historical-refund",
+  protectAdmin,
+  adminOnly,
+  adminHistoricalDataRefund
+);
 
 router.use(protectAdmin, adminOnly, auditAdminActivity);
 

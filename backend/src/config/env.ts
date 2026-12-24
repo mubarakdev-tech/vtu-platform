@@ -110,6 +110,13 @@ const env = cleanEnv(process.env, {
   BIGISUB_PIN: str(),
 
   // ==========================================
+  // VTUAGENT (DATA ONLY)
+  // Optional until API access is approved and configured.
+  // ==========================================
+
+  VTUAGENT_API_KEY: str({ default: "" }),
+
+  // ==========================================
   // PAYSTACK
   // ==========================================
 

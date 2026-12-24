@@ -193,11 +193,13 @@ export const buyData = async ({
   phone,
   plan,
   amount,
+  requestId,
 }: {
   network: string;
   phone: string;
   plan: string;
   amount: number;
+  requestId?: string;
 }) => {
   const serviceID = dataServiceMap[network.toLowerCase()];
 
@@ -210,7 +212,7 @@ export const buyData = async ({
     };
   }
 
-  const request_id = generateRequestId();
+  const request_id = String(requestId || "").trim() || generateRequestId();
 
   const payload = {
     request_id,
@@ -228,21 +230,7 @@ export const buyData = async ({
 
   const data = response.data;
 
-  const success =
-    data?.code === "000" ||
-    data?.response_description ===
-      "TRANSACTION SUCCESSFUL";
-
-  return {
-    success,
-    message:
-      data?.response_description ||
-      data?.message ||
-      "Data purchase",
-    data,
-    provider: "vtpass",
-    request_id,
-  };
+  return classifyAirtimeResponse(data, request_id);
 };
 
 // =====================================================
@@ -294,6 +282,39 @@ export const buyAirtime = async (
 // Never submits another /pay request.
 // =====================================================
 
+export const checkDataTransactionStatus = async (
+  requestId: string
+): Promise<ProviderResponse> => {
+  try {
+    const response = await vtpassClient.post(
+      "/requery",
+      {
+        request_id: requestId,
+      }
+    );
+
+    const data = response.data;
+
+    return classifyAirtimeResponse(data, requestId);
+  } catch (error: any) {
+    console.error(
+      "VTPASS DATA REQUERY ERROR:",
+      error?.response?.status || error?.code || "Request failed"
+    );
+
+    return {
+      success: false,
+      status: "UNCERTAIN",
+      uncertain: true,
+      retryable: false,
+      message:
+        "VTpass data transaction status could not be confirmed. The transaction remains pending.",
+      provider: "vtpass",
+      request_id: requestId,
+      providerStatus: "REQUERY_ERROR",
+    };
+  }
+};
 export const checkTransactionStatus = async (
   requestId: string
 ): Promise<ProviderResponse> => {
@@ -312,9 +333,7 @@ export const checkTransactionStatus = async (
   } catch (error: any) {
     console.error(
       "VTPASS REQUERY ERROR:",
-      error?.response?.data ||
-        error?.message ||
-        error
+      error?.response?.status || error?.code || "Request failed"
     );
 
     return {
@@ -389,9 +408,11 @@ export const getBalance = async () => {
 
 export const vtpassProvider = {
   key: "vtpass",
+  createDataRequestId: generateRequestId,
   getDataPlans,
   buyData,
   buyAirtime,
   checkTransactionStatus,
+  checkDataTransactionStatus,
   getBalance,
 };

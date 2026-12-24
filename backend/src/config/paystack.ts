@@ -7,10 +7,6 @@ console.log(
   "Paystack Secret Key loaded:",
   secretKey ? "Yes" : "No"
 );
-console.log(
-  "Paystack Key starts with:",
-  secretKey?.substring(0, 10)
-);
 console.log("=================================");
 
 if (!secretKey) {

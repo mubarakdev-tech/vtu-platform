@@ -169,7 +169,7 @@ const classifyPurchaseError = (error: any) => {
 
   console.error(
     "BIGISUB PURCHASE ERROR:",
-    providerResponse || error?.message || error
+    error?.response?.status || error?.code || "Request failed"
   );
 
   return {
@@ -287,7 +287,6 @@ export const buyData = async ({
   console.log("Network:", network);
   console.log("Network ID:", networkId);
   console.log("Plan ID:", planId);
-  console.log("Phone:", phone.trim());
   console.log("Amount:", Number(amount));
 
   try {
@@ -297,11 +296,6 @@ export const buyData = async ({
     );
 
     const data = response.data;
-
-    console.log(
-      "BIGISUB DATA PURCHASE RESPONSE:",
-      JSON.stringify(data, null, 2)
-    );
 
     const result = classifyDataPurchaseResponse(data);
 
@@ -318,6 +312,91 @@ export const buyData = async ({
     };
   } catch (error: any) {
     return classifyPurchaseError(error);
+  }
+};
+
+// =====================================================
+// REQUERY BIGISUB DATA TRANSACTION
+// Uses the transaction_id returned by the original purchase.
+// Never submits a second purchase.
+// =====================================================
+
+export const checkDataTransactionStatus = async (
+  transactionId: string
+) => {
+  const id = String(transactionId || "").trim();
+  if (!id) {
+    return {
+      success: false,
+      status: "UNCERTAIN" as const,
+      uncertain: true,
+      message: "BigiSub transaction ID is missing; status cannot be requeried.",
+      provider: "bigisub",
+      providerStatus: "MISSING_TRANSACTION_ID",
+    };
+  }
+
+  try {
+    const response = await bigisubClient.post(
+      `/anubis/transactions/${encodeURIComponent(id)}/requery/`
+    );
+    const body = response.data;
+    const status = String(
+      body?.data?.new_status || body?.data?.status || ""
+    ).trim().toLowerCase();
+
+    if (status === "successful" || status === "success" || status === "completed") {
+      return {
+        success: true,
+        status: "SUCCESS" as const,
+        uncertain: false,
+        message: String(body?.data?.message || body?.message || "BigiSub confirmed data delivery."),
+        data: body,
+        provider: "bigisub",
+        providerReference: String(body?.data?.tranx_id || id),
+        providerTransactionId: String(body?.data?.tranx_id || id),
+        providerStatus: status,
+      };
+    }
+
+    if (status === "failed" || status === "failure" || status === "rejected") {
+      return {
+        success: false,
+        status: "FAILED" as const,
+        uncertain: false,
+        message: String(body?.data?.message || body?.message || "BigiSub confirmed data purchase failure."),
+        data: body,
+        provider: "bigisub",
+        providerReference: String(body?.data?.tranx_id || id),
+        providerTransactionId: String(body?.data?.tranx_id || id),
+        providerStatus: status,
+      };
+    }
+
+    return {
+      success: false,
+      status: "UNCERTAIN" as const,
+      uncertain: true,
+      retryable: false,
+      message: String(body?.data?.message || body?.message || "BigiSub transaction is still processing."),
+      data: body,
+      provider: "bigisub",
+      providerReference: String(body?.data?.tranx_id || id),
+      providerTransactionId: String(body?.data?.tranx_id || id),
+      providerStatus: status || "UNKNOWN",
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      status: "UNCERTAIN" as const,
+      uncertain: true,
+      retryable: false,
+      message: "BigiSub transaction status could not be confirmed. The purchase remains pending.",
+      data: error?.response?.data,
+      provider: "bigisub",
+      providerTransactionId: id,
+      providerStatus: error?.response?.status === 429 ? "RATE_LIMITED" : "REQUERY_ERROR",
+    };
   }
 };
 
@@ -345,7 +424,6 @@ export const buyAirtime = async ({
   console.log("========== BIGISUB AIRTIME PURCHASE ==========");
   console.log("Network:", network);
   console.log("Network ID:", networkId);
-  console.log("Phone:", phone.trim());
   console.log("Amount:", Number(amount));
 
   try {
@@ -355,11 +433,6 @@ export const buyAirtime = async ({
     );
 
     const data = response.data;
-
-    console.log(
-      "BIGISUB AIRTIME PURCHASE RESPONSE:",
-      JSON.stringify(data, null, 2)
-    );
 
     const result = classifyPurchaseResponse(data);
 
@@ -443,5 +516,6 @@ export const bigisubProvider = {
   getDataPlans,
   buyData,
   buyAirtime,
+  checkDataTransactionStatus,
   getBalance,
 };
