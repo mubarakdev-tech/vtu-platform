@@ -82,20 +82,6 @@ export const createTransaction = async ({
     metadata,
   };
 
-  console.log("\n========== CREATE TRANSACTION ==========");
-  console.log("User ID          :", userId);
-  console.log("Type             :", type);
-  console.log("Category         :", category);
-  console.log("Amount           :", amount);
-  console.log("Status           :", status);
-  console.log("Reference        :", reference);
-  console.log("Idempotency Key  :", idempotencyKey || "N/A");
-  console.log("Gateway          :", gateway || "N/A");
-  console.log("Gateway Reference:", gatewayReference || "N/A");
-  console.log("Balance Before   :", balanceBefore ?? "N/A");
-  console.log("Balance After    :", balanceAfter ?? "N/A");
-  console.log("Description      :", description);
-  console.log("========================================\n");
 
   const [transaction] = await Transaction.create(
     [transactionData],

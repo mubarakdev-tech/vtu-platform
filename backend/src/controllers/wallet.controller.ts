@@ -79,7 +79,7 @@ export const calculateFundingFee = async (
     );
     console.log("FUNDING FEE CALCULATION");
     console.log("Requested amount:", fundingAmount);
-    console.log("User:", userId);
+
     console.log(
       "================================="
     );
@@ -189,8 +189,8 @@ export const initializeFunding = async (
     console.log("PAYSTACK INITIALIZATION REQUEST");
     console.log("Raw amount:", rawAmount);
     console.log("Raw amount type:", typeof rawAmount);
-    console.log("User:", userId);
-    console.log("Email:", email);
+
+
     console.log(
       "================================="
     );
@@ -304,7 +304,7 @@ export const initializeFunding = async (
       "================================="
     );
     console.log("PAYSTACK INITIALIZE RESPONSE");
-    console.log(response.data);
+    console.log("Paystack initialization response received.");
     console.log(
       "================================="
     );
@@ -345,9 +345,7 @@ export const initializeFunding = async (
       "================================="
     );
     console.error("PAYSTACK INITIALIZATION ERROR");
-    console.error(
-      error?.response?.data || error
-    );
+    console.error("Paystack request failed.");
     console.error(
       "================================="
     );
@@ -374,7 +372,7 @@ export const verifyFunding = async (
   next: NextFunction
 ) => {
   console.log("🔥 VERIFY FUNDING ENDPOINT HIT");
-  console.log("VERIFY BODY:", req.body);
+  // Payment request body is intentionally not logged.
 
   try {
     const userId = req.user?.id;
@@ -418,7 +416,7 @@ export const verifyFunding = async (
     );
     console.log("VERIFYING PAYSTACK PAYMENT");
     console.log("Reference:", cleanReference);
-    console.log("User:", userId);
+
     console.log(
       "================================="
     );
@@ -438,9 +436,7 @@ export const verifyFunding = async (
       "================================="
     );
     console.log("PAYSTACK VERIFY RESPONSE");
-    console.log(
-      JSON.stringify(response.data, null, 2)
-    );
+    console.log("Paystack verification response received.");
     console.log(
       "================================="
     );
@@ -792,9 +788,7 @@ export const verifyFunding = async (
       "================================="
     );
     console.error("PAYSTACK VERIFY ERROR");
-    console.error(
-      error?.response?.data || error
-    );
+    console.error("Paystack request failed.");
     console.error(
       "================================="
     );

@@ -1,7 +1,10 @@
 const { MongoClient } = require("mongodb");
 
-const uri =
-  "mongodb+srv://mustaphamubarak94_db_user:Mbk%40199411782@cluster0.phfbtfn.mongodb.net/vtu-platform?retryWrites=true&w=majority";
+const uri = process.env.MONGO_URI;
+
+if (!uri) {
+  throw new Error("MONGO_URI must be set in the environment before running this test.");
+}
 
 async function main() {
   const client = new MongoClient(uri);

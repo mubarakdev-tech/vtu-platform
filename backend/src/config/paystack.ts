@@ -2,12 +2,7 @@ import axios from "axios";
 
 const secretKey = process.env.PAYSTACK_SECRET_KEY;
 
-console.log("=================================");
-console.log(
-  "Paystack Secret Key loaded:",
-  secretKey ? "Yes" : "No"
-);
-console.log("=================================");
+
 
 if (!secretKey) {
   console.error(
