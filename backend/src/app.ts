@@ -103,6 +103,19 @@ app.use(compression());
 app.use(
   express.json({
     limit: "10mb",
+    verify: (req, _res, buffer) => {
+      const request = req as typeof req & {
+        originalUrl?: string;
+        rawBody?: Buffer;
+      };
+
+      if (
+        request.originalUrl?.split("?")[0] ===
+        "/api/wallet/fund/webhook"
+      ) {
+        request.rawBody = Buffer.from(buffer);
+      }
+    },
   })
 );
 

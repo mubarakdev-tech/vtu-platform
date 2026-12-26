@@ -14,16 +14,29 @@ interface ProcessWalletFundingParams {
   metadata?: Record<string, any>;
 }
 
+const assertSameFundingTransaction = (
+  transaction: any,
+  userId: string,
+  amount: number
+): void => {
+  const matches =
+    String(transaction.user) === String(userId) &&
+    transaction.amount === amount &&
+    transaction.type === "CREDIT" &&
+    transaction.category === "WALLET_FUNDING" &&
+    transaction.status === "SUCCESS";
+
+  if (!matches) {
+    throw new AppError(
+      "Payment reference is already associated with a different transaction",
+      409
+    );
+  }
+};
+
 /**
- * Process a successful wallet funding transaction.
- *
- * This operation:
- * 1. Prevents duplicate gateway payments
- * 2. Credits the wallet
- * 3. Creates the financial transaction
- * 4. Commits both operations atomically
- *
- * If anything fails, the entire operation is rolled back.
+ * Process a successful wallet funding transaction atomically.
+ * The gateway/reference unique index is the final concurrency guard.
  */
 export const processWalletFunding = async ({
   userId,
@@ -36,33 +49,29 @@ export const processWalletFunding = async ({
     throw new AppError("User ID is required", 400);
   }
 
-  if (!amount || amount <= 0) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new AppError("Invalid funding amount", 400);
   }
 
-  if (!gatewayReference) {
+  if (typeof gatewayReference !== "string" || !gatewayReference.trim()) {
     throw new AppError("Gateway reference is required", 400);
   }
 
+  const cleanGatewayReference = gatewayReference.trim();
   const session = await mongoose.startSession();
 
   try {
-    session.startTransaction();
+    const result = await session.withTransaction(async () => {
 
-    /**
-     * Check whether this exact gateway payment
-     * has already been processed.
-     */
     const existingTransaction =
       await findTransactionByGatewayReference(
         gateway,
-        gatewayReference,
+        cleanGatewayReference,
         session
       );
 
     if (existingTransaction) {
-      await session.abortTransaction();
-
+      assertSameFundingTransaction(existingTransaction, userId, amount);
       return {
         alreadyProcessed: true,
         transaction: existingTransaction,
@@ -70,9 +79,6 @@ export const processWalletFunding = async ({
       };
     }
 
-    /**
-     * Get wallet inside the transaction session.
-     */
     let wallet = await Wallet.findOne({
       user: userId,
     }).session(session);
@@ -91,23 +97,12 @@ export const processWalletFunding = async ({
       wallet = wallets[0];
     }
 
-    /**
-     * Capture balance before funding.
-     */
     const balanceBefore = wallet.balance;
-
-    /**
-     * Credit wallet.
-     */
     wallet.balance += amount;
-
     const balanceAfter = wallet.balance;
 
     await wallet.save({ session });
 
-    /**
-     * Create financial transaction.
-     */
     const transaction = await createTransaction({
       userId,
       type: "CREDIT",
@@ -118,15 +113,12 @@ export const processWalletFunding = async ({
       balanceBefore,
       balanceAfter,
       gateway,
-      gatewayReference,
+      gatewayReference: cleanGatewayReference,
       metadata,
       session,
     });
 
-    /**
-     * Commit wallet + transaction together.
-     */
-    await session.commitTransaction();
+    // withTransaction commits after the callback succeeds.
 
     return {
       alreadyProcessed: false,
@@ -134,11 +126,42 @@ export const processWalletFunding = async ({
       transaction,
       balance: balanceAfter,
     };
-  } catch (error) {
-    /**
-     * Roll back everything if anything failed.
-     */
-    await session.abortTransaction();
+    });
+
+    if (!result) {
+      throw new Error("Wallet funding transaction returned no result");
+    }
+
+    return result;
+  } catch (error: any) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    // Another callback/webhook may have committed the same gateway
+    // reference. Reconcile only if the committed record is the same
+    // wallet-funding payment; never treat a conflicting record as success.
+    if (error?.code === 11000) {
+      const committedTransaction =
+        await findTransactionByGatewayReference(
+          gateway,
+          cleanGatewayReference
+        );
+
+      if (committedTransaction) {
+        assertSameFundingTransaction(
+          committedTransaction,
+          userId,
+          amount
+        );
+
+        return {
+          alreadyProcessed: true,
+          transaction: committedTransaction,
+          balance: committedTransaction.balanceAfter,
+        };
+      }
+    }
 
     throw error;
   } finally {
