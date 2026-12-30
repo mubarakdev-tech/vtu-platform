@@ -1,6 +1,6 @@
 
 import { Request, Response } from "express";
-import User from "../models/user.model";
+import User, { type IUser } from "../models/user.model";
 import Wallet from "../models/wallet.model";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -75,6 +75,70 @@ const generateUniqueReferralCode = async (): Promise<string> => {
 // ==========================================
 // REGISTER
 // ==========================================
+const sendVerificationEmail = async (user: IUser): Promise<boolean> => {
+  const resendClient = transporter;
+
+  if (!resendClient || !env.EMAIL_FROM) {
+    return false;
+  }
+
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(rawToken)
+    .digest("hex");
+
+  try {
+    user.verificationToken = tokenHash;
+    user.verificationTokenExpires = new Date(
+      Date.now() + 24 * 60 * 60 * 1000
+    );
+    user.verificationEmailLastSentAt = new Date();
+
+    await user.save();
+
+    const frontendUrl = (
+      env.FRONTEND_URL || "http://localhost:3000"
+    ).replace(/\/+$/, "");
+
+    const verificationLink =
+      `${frontendUrl}/auth/verify-email/${rawToken}`;
+
+    const safeName = user.name
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+    const emailResult = await resendClient.emails.send({
+      from: env.EMAIL_FROM,
+      to: user.email,
+      subject: "Verify your AbuPay email address",
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
+          <h2 style="color: #059669;">Welcome to AbuPay</h2>
+          <p>Hello ${safeName},</p>
+          <p>Please verify your email address to complete your AbuPay account setup.</p>
+          <p><a href="${verificationLink}" style="display: inline-block; padding: 12px 20px; background: #059669; color: #ffffff; text-decoration: none; border-radius: 6px;">Verify Email Address</a></p>
+          <p>This link expires in 24 hours and can only be used once.</p>
+          <p>If you did not create this account, you can ignore this email.</p>
+          <p>Regards,<br /><strong>AbuPay Team</strong></p>
+        </div>
+      `,
+    });
+
+    if (emailResult.error) {
+      console.error('Verification email error:', emailResult.error);
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    console.error('Unable to send verification email:', error);
+    return false;
+  }
+};
 export const register = async (req: Request, res: Response) => {
   try {
     const { name, email, phone, password, referralCode } = req.body;
@@ -152,6 +216,9 @@ export const register = async (req: Request, res: Response) => {
       });
     }
 
+    const verificationEmailSent = await sendVerificationEmail(user);
+
+
     const token = createToken(
       user._id.toString(),
       user.tokenVersion ?? 0
@@ -161,7 +228,9 @@ export const register = async (req: Request, res: Response) => {
 
     return res.status(201).json({
       success: true,
-      message: "User created successfully",
+      message: verificationEmailSent
+        ? "Account created successfully. Please check your email to verify your account."
+        : "Account created successfully. You can request a verification email from your profile.",
       token,
       user: {
         id: user._id,
@@ -171,6 +240,7 @@ export const register = async (req: Request, res: Response) => {
         role: user.role,
         referralCode: user.referralCode,
         referralCount: user.referralCount,
+        isVerified: user.isVerified,
       },
     });
   } catch (error: any) {
@@ -244,6 +314,7 @@ export const login = async (req: Request, res: Response) => {
         role: user.role,
         referralCode: user.referralCode || null,
         referralCount: user.referralCount || 0,
+        isVerified: user.isVerified,
       },
     });
   } catch (error: any) {
@@ -382,6 +453,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
         role: req.user.role,
         referralCode: req.user.referralCode || null,
         referralCount: req.user.referralCount || 0,
+        isVerified: req.user.isVerified,
       },
     });
   } catch (error: any) {
@@ -788,6 +860,157 @@ export const changePassword = async (
     return res.status(500).json({
       success: false,
       message: "Server error.",
+    });
+  }
+};
+
+
+// ==========================================
+// EMAIL VERIFICATION
+// ==========================================
+export const verifyEmail = async (req: Request, res: Response) => {
+  try {
+    const { token } = req.body;
+
+    if (
+      typeof token !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(token)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired verification link.",
+      });
+    }
+
+    const tokenHash = crypto
+      .createHash("sha256")
+      .update(token)
+      .digest("hex");
+
+    const verifiedUser = await User.findOneAndUpdate(
+      {
+        verificationToken: tokenHash,
+        verificationTokenExpires: { $gt: new Date() },
+        isVerified: false,
+        role: "user",
+      },
+      {
+        $set: {
+          isVerified: true,
+          verificationToken: null,
+          verificationTokenExpires: null,
+          verificationEmailLastSentAt: null,
+        },
+      },
+      { new: true }
+    );
+
+    if (!verifiedUser) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid or expired verification link.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Your email address has been verified successfully.",
+    });
+  } catch (error) {
+    console.error("Email verification error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify your email address. Please try again.",
+    });
+  }
+};
+
+// ==========================================
+// RESEND EMAIL VERIFICATION
+// ==========================================
+export const resendVerificationEmail = async (
+  req: AuthRequest,
+  res: Response
+) => {
+  try {
+    if (!req.user || req.user.role !== "user") {
+      return res.status(401).json({
+        success: false,
+        message: "Customer authentication is required.",
+      });
+    }
+
+    if (!transporter || !env.EMAIL_FROM) {
+      return res.status(503).json({
+        success: false,
+        message: 'Verification email service is not configured. Please try again later.',
+      });
+    }
+
+    const cutoff = new Date(Date.now() - 60 * 1000);
+
+    const user = await User.findOneAndUpdate(
+      {
+        _id: req.user._id,
+        role: "user",
+        isVerified: false,
+        $or: [
+          { verificationEmailLastSentAt: null },
+          { verificationEmailLastSentAt: { $exists: false } },
+          { verificationEmailLastSentAt: { $lte: cutoff } },
+        ],
+      },
+      {
+        $set: {
+          verificationEmailLastSentAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!user) {
+      const currentUser = await User.findById(req.user._id);
+
+      if (!currentUser || currentUser.role !== "user") {
+        return res.status(401).json({
+          success: false,
+          message: "Customer account not found.",
+        });
+      }
+
+      if (currentUser.isVerified) {
+        return res.status(200).json({
+          success: true,
+          message: "Your email address is already verified.",
+        });
+      }
+
+      return res.status(429).json({
+        success: false,
+        message: "Please wait 60 seconds before requesting another verification email.",
+      });
+    }
+
+    const emailSent = await sendVerificationEmail(user);
+
+    if (!emailSent) {
+      return res.status(503).json({
+        success: false,
+        message: 'Unable to confirm email delivery. Please check your inbox before requesting another email.',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "A new verification email has been sent. Please check your inbox.",
+    });
+  } catch (error) {
+    console.error("Resend verification email error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to resend the verification email. Please try again.",
     });
   }
 };

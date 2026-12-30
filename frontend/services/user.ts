@@ -14,6 +14,16 @@ export const updateProfile = async (formData: FormData) => {
   return data;
 };
 
+export const verifyEmail = async (token: string) => {
+  const { data } = await api.post("/auth/verify-email", { token });
+  return data;
+};
+
+export const resendVerificationEmail = async () => {
+  const { data } = await api.post("/auth/resend-verification");
+  return data;
+};
+
 export const changePassword = async (payload: {
   currentPassword: string;
   newPassword: string;

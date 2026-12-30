@@ -10,6 +10,8 @@ import {
   resetPassword,
   getMe,
   changePassword,
+  verifyEmail,
+  resendVerificationEmail,
 } from "../controllers/auth.controller";
 import { protect, protectAdmin, requireTrustedOrigin, rejectUntrustedOriginIfPresent } from "../middleware/auth.middleware";
 
@@ -27,8 +29,31 @@ const adminLoginLimiter = rateLimit({
   },
 });
 
+const verifyEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many verification attempts. Please try again later.",
+  },
+});
+
+const resendVerificationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many verification email requests. Please try again later.",
+  },
+});
 router.post("/register", rejectUntrustedOriginIfPresent, register);
 router.post("/login", rejectUntrustedOriginIfPresent, login);
+router.post("/verify-email", rejectUntrustedOriginIfPresent, verifyEmailLimiter, verifyEmail);
+router.post("/resend-verification", rejectUntrustedOriginIfPresent, protect, resendVerificationLimiter, resendVerificationEmail);
 router.post("/admin-login", requireTrustedOrigin, adminLoginLimiter, adminLogin);
 
 router.get("/me", protect, getMe);

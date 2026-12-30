@@ -14,6 +14,8 @@ export interface IUser extends mongoose.Document {
   // Distinguishes test accounts from real AbuPay customers.
   isTest: boolean;
   verificationToken?: string | null;
+  verificationTokenExpires?: Date | null;
+  verificationEmailLastSentAt?: Date | null;
 
   // Password reset
   resetPasswordToken?: string | null;
@@ -91,6 +93,14 @@ const userSchema = new Schema<IUser>(
     },
     verificationToken: {
       type: String,
+      default: null,
+    },
+    verificationTokenExpires: {
+      type: Date,
+      default: null,
+    },
+    verificationEmailLastSentAt: {
+      type: Date,
       default: null,
     },
 

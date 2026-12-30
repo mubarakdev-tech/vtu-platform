@@ -31,6 +31,7 @@ import {
   getProfile,
   updateProfile,
   changePassword,
+  resendVerificationEmail,
 } from "@/services/user";
 
 // ======================
@@ -71,6 +72,7 @@ export default function ProfilePage() {
   const [profileLoading, setProfileLoading] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [sendingVerificationEmail, setSendingVerificationEmail] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -178,6 +180,30 @@ export default function ProfilePage() {
     }
   };
 
+  // Resend email verification
+  const onResendVerificationEmail = async () => {
+    if (!user || user.role !== "user" || user.isVerified) return;
+
+    try {
+      setSendingVerificationEmail(true);
+
+      const result = await resendVerificationEmail();
+      toast.success(result.message || "Verification email sent. Please check your inbox.");
+
+      try {
+        await refreshUser();
+      } catch {
+        toast.error("Email sent, but profile refresh failed. Please reload the page.");
+      }
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message || "Unable to resend verification email."
+      );
+    } finally {
+      setSendingVerificationEmail(false);
+    }
+  };
+
   if (authLoading || profileLoading) {
     return (
       <DashboardLayout>
@@ -263,6 +289,16 @@ export default function ProfilePage() {
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium capitalize text-slate-600">
                   {user?.role || "user"}
                 </span>
+                {user?.role === "user" && !user?.isVerified && (
+                  <button
+                    type="button"
+                    onClick={onResendVerificationEmail}
+                    disabled={sendingVerificationEmail}
+                    className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-700 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {sendingVerificationEmail ? "Sending..." : "Resend verification email"}
+                  </button>
+                )}
               </div>
             </div>
           </CardContent>
