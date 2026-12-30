@@ -98,7 +98,9 @@ const sendVerificationEmail = async (user: IUser): Promise<boolean> => {
     await user.save();
 
     const frontendUrl = (
-      env.FRONTEND_URL || "http://localhost:3000"
+      isProduction
+        ? "https://abupay.com.ng"
+        : env.FRONTEND_URL || "http://localhost:3000"
     ).replace(/\/+$/, "");
 
     const verificationLink =
