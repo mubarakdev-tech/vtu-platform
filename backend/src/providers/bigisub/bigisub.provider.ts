@@ -1,5 +1,6 @@
 
 import bigisubClient from "./bigisub.client";
+import { isExplicitlyDisabled } from "../../utils/provider-flags";
 
 // =====================================================
 // NETWORK MAP
@@ -209,7 +210,7 @@ export const getDataPlans = async (network: string) => {
         return (
           item &&
           item.id &&
-          !item.plan_disabled &&
+          !isExplicitlyDisabled(item.plan_disabled) &&
           Number(item.amount) > 0
         );
       })

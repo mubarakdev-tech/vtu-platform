@@ -33,11 +33,56 @@ interface DataPricingPlan {
 const money = (value: number | null | undefined) =>
   formatMoney(value, { maximumFractionDigits: 2 });
 
+interface LiveCataloguePlan {
+  providerKey: string;
+  providerName: string;
+  network: string;
+  code: string;
+  name: string;
+  volumeMb: number | null;
+  dataType: string;
+  validity: string;
+  listedPrice: number | null;
+  reportedCostCandidate: number | null;
+  reportedCostSource: string | null;
+  providerCostVerified: boolean;
+  recordedProviderCost: number | null;
+  recordedCostStatus: string;
+  active: boolean;
+}
+
+interface CatalogueComparison {
+  generatedAt: string;
+  providers: Array<{
+    key: string; displayName: string; status: string; plansCount: number; errors: string[];
+  }>;
+  plans: LiveCataloguePlan[];
+  abuPayMatches: Array<{
+    abuPayPlan: { id: string; network: string; dataType: string; name: string; validity: string; sellingPrice: number; active: boolean };
+    candidates: Array<LiveCataloguePlan & { match: string; matchScore: number }>;
+    exactMatchCount: number; possibleMatchCount: number;
+  }>;
+  crossProviderComparisons: Array<{
+    network: string; volumeMb: number; dataType: string; validity: string;
+    providers: LiveCataloguePlan[]; lowestListedPrice: number | null;
+  }>;
+  summary: {
+    configuredProviders: number; availableProviders: number; successfulCatalogueRequests: number;
+    failedCatalogueRequests: number; emptyCatalogueRequests: number; livePlans: number; exactMatches: number;
+    possibleMatches: number; crossProviderGroups: number;
+  };
+  safety: { readOnly: boolean; providerCostWarning: string };
+}
+
 export default function DataPlanMappingPage() {
   const [plans, setPlans] = useState<DataPricingPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [comparison, setComparison] = useState<CatalogueComparison | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [comparisonError, setComparisonError] = useState("");
+  const [comparisonNetwork, setComparisonNetwork] = useState("ALL");
 
   const [search, setSearch] = useState("");
   const [networkFilter, setNetworkFilter] = useState("ALL");
@@ -90,6 +135,31 @@ export default function DataPlanMappingPage() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const loadCatalogueComparison = async () => {
+    setComparing(true);
+    setComparisonError("");
+    try {
+      const authResponse = await fetch(`${API_URL}/auth/admin-me`, {
+        method: "GET", credentials: "include", cache: "no-store",
+      });
+      if (!authResponse.ok) {
+        throw new Error("Admin authentication could not be verified. Please sign in again.");
+      }
+      const response = await fetch(`${API_URL}/data-pricing/catalogue-comparison`, {
+        method: "GET", credentials: "include", cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(result.message || "Unable to compare live provider catalogues.");
+      }
+      setComparison(result.data as CatalogueComparison);
+    } catch (err) {
+      setComparisonError(err instanceof Error ? err.message : "Catalogue comparison failed.");
+    } finally {
+      setComparing(false);
     }
   };
 
@@ -241,6 +311,14 @@ export default function DataPlanMappingPage() {
             </a>
             <button
               type="button"
+              onClick={() => void loadCatalogueComparison()}
+              disabled={comparing}
+              className="inline-flex items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {comparing ? "Loading Provider Catalogues..." : "Load Live Catalogue & Compare"}
+            </button>
+            <button
+              type="button"
               onClick={() => void loadPlans(true)}
               disabled={loading || refreshing}
               className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
@@ -257,6 +335,167 @@ export default function DataPlanMappingPage() {
           >
             {error}
           </div>
+        )}
+
+        {comparisonError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {comparisonError}
+          </div>
+        )}
+
+        {comparison && (
+          <section className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 p-5 sm:p-6">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                <div>
+                  <h2 className="text-base font-bold text-slate-950">Live Provider Catalogue Comparison</h2>
+                  <p className="mt-1 max-w-3xl text-sm text-slate-500">
+                    Read-only results from enabled data providers across MTN, Airtel, Glo and 9mobile. No mapping or pricing is changed.
+                  </p>
+                </div>
+                <p className="text-xs text-slate-400">Loaded {new Date(comparison.generatedAt).toLocaleString()}</p>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                {[
+                  ["Providers available", comparison.summary.availableProviders],
+                  ["Successful requests", comparison.summary.successfulCatalogueRequests],
+                  ["Failed requests", comparison.summary.failedCatalogueRequests],
+                  ["Empty requests", comparison.summary.emptyCatalogueRequests],
+                  ["Live plans", comparison.summary.livePlans],
+                  ["Exact matches", comparison.summary.exactMatches],
+                  ["Possible matches", comparison.summary.possibleMatches],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-xl bg-slate-50 p-3">
+                    <p className="text-xs text-slate-500">{label}</p>
+                    <p className="mt-1 text-xl font-bold text-slate-900">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {comparison.providers.map((provider) => (
+                  <span key={provider.key} title={provider.errors.join(" | ")} className="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                    {provider.displayName}: {provider.status.replace(/_/g, " ")} ({provider.plansCount})
+                  </span>
+                ))}
+              </div>
+              {comparison.providers.some((provider) => provider.errors.length > 0) && (
+                <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4">
+                  <h3 className="text-xs font-bold text-red-800">Provider catalogue errors</h3>
+                  <ul className="mt-2 space-y-1 text-xs text-red-700">
+                    {comparison.providers.flatMap((provider) =>
+                      provider.errors.map((message, index) => (
+                        <li key={`${provider.key}-${index}`}>
+                          <strong>{provider.displayName}:</strong> {message}
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div className="border-b border-amber-100 bg-amber-50 px-5 py-4 text-xs leading-5 text-amber-900 sm:px-6">
+              <strong>Cost verification:</strong> {comparison.safety.providerCostWarning} A listed catalogue price is not proof of AbuPay's actual buying cost. Recorded costs are shown separately.
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-5 sm:px-6">
+              <h3 className="text-sm font-bold text-slate-900">Live plans returned by providers</h3>
+              <select value={comparisonNetwork} onChange={(event) => setComparisonNetwork(event.target.value)} className={selectClass + " sm:max-w-xs"}>
+                <option value="ALL">All networks</option>
+                <option value="mtn">MTN</option>
+                <option value="airtel">Airtel</option>
+                <option value="glo">Glo</option>
+                <option value="9mobile">9mobile</option>
+              </select>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1050px] border-collapse text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3">Provider / Network</th>
+                    <th className="px-4 py-3">Live plan</th>
+                    <th className="px-4 py-3">Type / Validity</th>
+                    <th className="px-4 py-3 text-right">Listed price</th>
+                    <th className="px-4 py-3 text-right">Reported cost</th>
+                    <th className="px-5 py-3 text-right">Recorded cost</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {comparison.plans.filter((plan) => comparisonNetwork === "ALL" || plan.network === comparisonNetwork).map((plan, index) => (
+                    <tr key={`${plan.providerKey}-${plan.network}-${plan.code}-${index}`} className="hover:bg-slate-50">
+                      <td className="px-5 py-3">
+                        <p className="font-semibold text-slate-800">{plan.providerName}</p>
+                        <p className="mt-1 text-slate-500">{plan.network.toUpperCase()}</p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-slate-800">{plan.name}</p>
+                        <p className="mt-1 text-slate-400">Code: {plan.code}</p>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        <p>{plan.dataType}</p><p className="mt-1 text-slate-400">{plan.validity || "Validity unknown"}</p>
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-800">{money(plan.listedPrice)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {plan.reportedCostCandidate === null ? <span className="text-slate-400">Not supplied</span> : <><span className="font-semibold text-amber-700">{money(plan.reportedCostCandidate)}</span><p className="mt-1 text-[10px] text-amber-600">Unverified</p></>}
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums">
+                        {plan.recordedProviderCost === null ? <span className="text-slate-400">—</span> : <><span className="font-semibold text-slate-800">{money(plan.recordedProviderCost)}</span><p className="mt-1 text-[10px] text-slate-400">Recorded, not live verified</p></>}
+                      </td>
+                    </tr>
+                  ))}
+                  {comparison.plans.filter((plan) => comparisonNetwork === "ALL" || plan.network === comparisonNetwork).length === 0 && (
+                    <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-500">No live plans were returned for this selection.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="border-t border-slate-100 p-5 sm:px-6">
+              <h3 className="text-sm font-bold text-slate-900">Equivalent live plans across providers</h3>
+              <p className="mt-1 text-xs text-slate-500">These groups match on network, volume, inferred data type and validity. Lowest listed price is not necessarily the lowest AbuPay buying cost.</p>
+              <div className="mt-3 space-y-2">
+                {comparison.crossProviderComparisons.filter((group) => comparisonNetwork === "ALL" || group.network === comparisonNetwork).slice(0, 40).map((group, index) => (
+                  <div key={`${group.network}-${group.volumeMb}-${group.dataType}-${group.validity}-${index}`} className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <p className="text-sm font-semibold text-slate-900">{group.network.toUpperCase()} · {(group.volumeMb / 1024).toFixed(group.volumeMb % 1024 === 0 ? 0 : 2)}GB · {group.dataType} · {group.validity}</p>
+                      <p className="text-xs font-semibold text-slate-700">Lowest listed: {money(group.lowestListedPrice)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {group.providers.map((provider) => (
+                        <span key={`${provider.providerKey}-${provider.code}`} className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
+                          <strong>{provider.providerName}</strong> · {money(provider.listedPrice)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {comparison.crossProviderComparisons.filter((group) => comparisonNetwork === "ALL" || group.network === comparisonNetwork).length === 0 && <p className="text-sm text-slate-500">No exact cross-provider groups could be established from the returned catalogue details.</p>}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 p-5 sm:px-6">
+              <h3 className="text-sm font-bold text-slate-900">Possible matches to existing AbuPay products</h3>
+              <p className="mt-1 text-xs text-slate-500">Exact means volume, known data type and validity align. Possible means the volume aligns but one or more attributes need review.</p>
+              <div className="mt-3 space-y-3">
+                {comparison.abuPayMatches.filter((item) => item.candidates.length > 0 && (comparisonNetwork === "ALL" || item.abuPayPlan.network === comparisonNetwork)).slice(0, 30).map((item) => (
+                  <div key={item.abuPayPlan.id} className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <div><p className="text-sm font-semibold text-slate-900">{item.abuPayPlan.name}</p><p className="mt-1 text-xs text-slate-500">{item.abuPayPlan.network.toUpperCase()} · {item.abuPayPlan.dataType} · Selling {money(item.abuPayPlan.sellingPrice)}</p></div>
+                      <span className="text-xs font-semibold text-slate-600">{item.exactMatchCount} exact / {item.possibleMatchCount} possible</span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {item.candidates.slice(0, 5).map((candidate) => (
+                        <span key={`${candidate.providerKey}-${candidate.code}`} className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
+                          <strong>{candidate.providerName}</strong> · {candidate.match} · Listed {money(candidate.listedPrice)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {comparison.abuPayMatches.every((item) => item.candidates.length === 0) && <p className="text-sm text-slate-500">No confident volume matches found yet. Review provider plan naming and catalogue attributes.</p>}
+              </div>
+            </div>
+          </section>
         )}
 
         <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

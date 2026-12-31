@@ -5,6 +5,7 @@ import ProviderPlan from "../models/providerPlan.model";
 import Provider from "../models/provider.model";
 import AppError from "../utils/AppError";
 import { registeredProviders } from "../providers/provider.registry";
+import { compareLiveDataCatalogues } from "../services/data-catalogue-comparison.service";
 /**
  * Keep exactly one mapping per provider while preserving other providers.
  * The legacy provider/providerPlan pair remains compatible.
@@ -67,31 +68,48 @@ export const listDataPricingPlans = async (
   next: NextFunction
 ) => {
   try {
-    const plans = await DataPlan.find()
-      .sort({ network: 1, sortOrder: 1, name: 1 })
-      .populate("provider", "key displayName")
-      .populate(
-        "providerPlan",
-        "name providerCost providerPlanCode validity active"
-      )
-      .populate("providerMappings.provider", "key displayName")
-      .populate(
-        "providerMappings.providerPlan",
-        "name providerCost providerPlanCode validity active"
-      )
-      .lean();
+    const [plans, activeProviders] = await Promise.all([
+      DataPlan.find()
+        .sort({ network: 1, sortOrder: 1, name: 1 })
+        .populate("provider", "key displayName")
+        .populate(
+          "providerPlan",
+          "name providerCost providerPlanCode validity active"
+        )
+        .populate("providerMappings.provider", "key displayName")
+        .populate(
+          "providerMappings.providerPlan",
+          "name providerCost providerPlanCode validity active"
+        )
+        .lean(),
+      Provider.find({
+        active: true,
+        supportsData: true,
+        activeForData: true,
+      })
+        .select("_id key displayName")
+        .limit(2)
+        .lean(),
+    ]);
+
+    // The customer purchase service requires exactly one active data
+    // provider. Make the register's primary provider/cost reflect that
+    // same mapping instead of always showing the legacy provider fields.
+    const activeProvider =
+      activeProviders.length === 1 ? activeProviders[0] as any : null;
+    const activeProviderId = activeProvider
+      ? String(activeProvider._id)
+      : null;
+
+    const getValidCost = (rawCost: any): number | null =>
+      rawCost !== null &&
+      rawCost !== undefined &&
+      rawCost !== "" &&
+      Number.isFinite(Number(rawCost))
+        ? Number(rawCost)
+        : null;
 
     const data = plans.map((plan: any) => {
-      const providerPlan = plan.providerPlan;
-
-      const getValidCost = (rawCost: any): number | null =>
-        rawCost !== null &&
-        rawCost !== undefined &&
-        rawCost !== "" &&
-        Number.isFinite(Number(rawCost))
-          ? Number(rawCost)
-          : null;
-
       const providerMappings = Array.isArray(plan.providerMappings)
         ? plan.providerMappings.map((mapping: any) => {
             const mappedProvider = mapping.provider;
@@ -123,26 +141,53 @@ export const listDataPricingPlans = async (
           })
         : [];
 
-      const providerCost = getValidCost(providerPlan?.providerCost);
+      const activeMapping = activeProviderId
+        ? (Array.isArray(plan.providerMappings)
+            ? plan.providerMappings.find((mapping: any) =>
+                String(mapping.provider?._id || mapping.provider || "") ===
+                activeProviderId
+              )
+            : null)
+        : null;
+
+      const legacyProviderId = String(
+        plan.provider?._id || plan.provider || ""
+      );
+      const usesLegacyActiveMapping =
+        Boolean(activeProviderId) && legacyProviderId === activeProviderId;
+
+      const selectedProvider = activeMapping
+        ? activeMapping.provider
+        : usesLegacyActiveMapping
+          ? plan.provider
+          : activeProvider || plan.provider;
+
+      const selectedProviderPlan = activeMapping
+        ? activeMapping.providerPlan
+        : usesLegacyActiveMapping || !activeProvider
+          ? plan.providerPlan
+          : null;
+
+      const providerCost = getValidCost(selectedProviderPlan?.providerCost);
 
       return {
         id: String(plan._id),
         network: plan.network,
         dataType: plan.dataType,
         name: plan.name,
-        validity: plan.validity || providerPlan?.validity || "",
-        provider: plan.provider
+        validity: plan.validity || selectedProviderPlan?.validity || "",
+        provider: selectedProvider
           ? {
-              key: plan.provider.key,
-              displayName: plan.provider.displayName,
+              key: selectedProvider.key,
+              displayName: selectedProvider.displayName,
             }
           : null,
-        providerPlan: providerPlan
+        providerPlan: selectedProviderPlan
           ? {
-              id: String(providerPlan._id),
-              name: providerPlan.name,
-              code: providerPlan.providerPlanCode,
-              active: Boolean(providerPlan.active),
+              id: String(selectedProviderPlan._id),
+              name: selectedProviderPlan.name,
+              code: selectedProviderPlan.providerPlanCode,
+              active: Boolean(selectedProviderPlan.active),
             }
           : null,
         providerCost,
@@ -320,9 +365,135 @@ export const updateDataPricingPlan = async (
       }
 
       linkedProviderPlan.providerCost = Number(providerCost);
-      await linkedProviderPlan.save();
     }
 
+    const effectiveSellingPrice =
+      sellingPrice !== undefined
+        ? Number(sellingPrice)
+        : Number(plan.amount);
+
+    // Allow deactivation without requiring a profitable mapping.
+    const requiresActiveProviderCheck =
+      active === true || sellingPrice !== undefined;
+
+    let responseProviderPlan = linkedProviderPlan;
+
+    if (requiresActiveProviderCheck) {
+      const activeProviders = await Provider.find({
+        active: true,
+        supportsData: true,
+        activeForData: true,
+      }).limit(2);
+
+      if (activeProviders.length !== 1) {
+        return next(
+          new AppError(
+            "Exactly one active data provider is required before activation or repricing",
+            409
+          )
+        );
+      }
+
+      const activeProvider = activeProviders[0];
+      const activeProviderId = String(activeProvider._id);
+
+      const mappings: any[] = Array.isArray(plan.providerMappings)
+        ? plan.providerMappings
+        : [];
+
+      const activeMapping = mappings.find(
+        (mapping) =>
+          String(mapping.provider?._id || mapping.provider || "") ===
+          activeProviderId
+      );
+
+      let activeProviderPlanId =
+        activeMapping?.providerPlan || null;
+
+      const legacyProviderId = String(
+        (plan as any).provider?._id ||
+        (plan as any).provider ||
+        ""
+      );
+
+      if (!activeProviderPlanId && legacyProviderId === activeProviderId) {
+        activeProviderPlanId = plan.providerPlan;
+      }
+
+      if (!activeProviderPlanId) {
+        return next(
+          new AppError(
+            "This plan has no mapping for the active data provider",
+            409
+          )
+        );
+      }
+
+      const activeProviderPlan =
+        linkedProviderPlan &&
+        String(linkedProviderPlan._id) === String(activeProviderPlanId)
+          ? linkedProviderPlan
+          : await ProviderPlan.findOne({
+              _id: activeProviderPlanId,
+              provider: activeProvider._id,
+            });
+
+      responseProviderPlan = activeProviderPlan;
+
+      if (!activeProviderPlan || !activeProviderPlan.active) {
+        return next(
+          new AppError(
+            "The active provider plan is unavailable",
+            409
+          )
+        );
+      }
+
+      const activeCost = activeProviderPlan.providerCost;
+
+      if (
+        activeCost === null ||
+        activeCost === undefined ||
+        !Number.isFinite(Number(activeCost)) ||
+        Number(activeCost) < 0
+      ) {
+        return next(
+          new AppError(
+            "A valid active provider cost is required before activation or repricing",
+            400
+          )
+        );
+      }
+
+      if (effectiveSellingPrice <= Number(activeCost)) {
+        return next(
+          new AppError(
+            "Selling price must be greater than the active provider cost",
+            400
+          )
+        );
+      }
+    }
+
+    // Protect the specifically edited provider cost as well.
+    if (providerCost !== undefined && linkedProviderPlan) {
+      const editedCost = Number(linkedProviderPlan.providerCost);
+
+      if (
+        !Number.isFinite(editedCost) ||
+        editedCost < 0 ||
+        effectiveSellingPrice <= editedCost
+      ) {
+        return next(
+          new AppError(
+            "Selling price must be greater than the edited provider cost",
+            400
+          )
+        );
+      }
+
+      await linkedProviderPlan.save();
+    }
     const planUpdates: Record<string, number | boolean> = {};
 
     if (sellingPrice !== undefined) {
@@ -343,13 +514,13 @@ export const updateDataPricingPlan = async (
       );
     }
 
-    if (!linkedProviderPlan && plan.providerPlan) {
-      linkedProviderPlan = await ProviderPlan.findById(
+    if (!responseProviderPlan && plan.providerPlan) {
+      responseProviderPlan = await ProviderPlan.findById(
         plan.providerPlan
       );
     }
 
-    const rawCost = linkedProviderPlan?.providerCost;
+    const rawCost = responseProviderPlan?.providerCost;
 
     const cost =
       rawCost !== null &&
@@ -1338,5 +1509,24 @@ export const bulkMapDataPricingPlans = async (
     });
   } catch (error) {
     next(error);
+  }
+};
+
+
+/**
+ * Admin-only, read-only comparison of every enabled provider catalogue
+ * across MTN, Airtel, Glo and 9mobile. This endpoint never writes mappings,
+ * prices, provider settings, customer plans or transaction records.
+ */
+export const compareLiveDataCataloguesController = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const data = await compareLiveDataCatalogues();
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
   }
 };

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { isExplicitlyInactive } from "../../utils/provider-flags";
 import { randomUUID } from "crypto";
 import type {
   AirtimePurchaseRequest,
@@ -102,7 +103,7 @@ export const getDataPlans = async (
 
   return rows
     .filter((item: any) =>
-      item?.is_active !== false &&
+      !isExplicitlyInactive(item?.is_active) &&
       normalizeNetwork(item?.network) === normalizedNetwork &&
       String(item?.plan_id || "").trim() &&
       Number.isFinite(Number(item?.price)) &&

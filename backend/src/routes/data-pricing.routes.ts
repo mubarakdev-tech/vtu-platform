@@ -10,6 +10,7 @@ import {
   getDataProviderCatalogue,
   mapDataPricingPlan,
   bulkMapDataPricingPlans,
+  compareLiveDataCataloguesController,
 } from "../controllers/data-pricing.controller";
 
 import {
@@ -37,6 +38,12 @@ router.get(
 router.get(
   "/providers/:providerKey/catalogue",
   getDataProviderCatalogue
+);
+
+// Read-only live catalogue comparison across enabled data providers.
+router.get(
+  "/catalogue-comparison",
+  compareLiveDataCataloguesController
 );
 
 router.patch(

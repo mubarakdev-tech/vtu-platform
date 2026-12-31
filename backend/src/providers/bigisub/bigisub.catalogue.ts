@@ -1,4 +1,5 @@
 ﻿import bigisubClient from "./bigisub.client";
+import { isExplicitlyDisabled } from "../../utils/provider-flags";
 
 export const BIGISUB_SYNC_NETWORKS = [
   "mtn",
@@ -35,15 +36,6 @@ const networkMap: Record<string, number> = {
   glo: 2,
   airtel: 3,
   "9mobile": 4,
-};
-
-const isDisabled = (value: unknown): boolean => {
-  return (
-    value === true ||
-    value === 1 ||
-    String(value).toLowerCase() === "true" ||
-    String(value) === "1"
-  );
 };
 
 export const getBigiSubCatalogueForSync = async (
@@ -94,7 +86,7 @@ export const getBigiSubCatalogueForSync = async (
       .map(String)
       .join(" - ");
 
-    if (isDisabled(rawPlan?.plan_disabled)) {
+    if (isExplicitlyDisabled(rawPlan?.plan_disabled)) {
       disabledPlans.push({
         providerPlanCode,
         name: name || "Unnamed plan",
